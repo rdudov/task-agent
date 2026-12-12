@@ -12,6 +12,15 @@ from pathlib import Path
 from typing import Any
 
 
+DATA_RETENTION_AUTHORITY = (
+    "Only the data owner decides what data to retain, obscure, or delete. "
+    "Product owners, authors, and reviewers must not impose privacy restrictions, "
+    "redaction, or deletion on their own. Raise an undecided privacy concern as a "
+    "separate plain-language question for the data owner. Follow existing owner decisions "
+    "and mandatory access, credential, and publication boundaries."
+)
+
+
 DEFAULT_REVIEW_VERDICT = {
     "path": "findings.md",
     "allowed": ["approved", "rework"],
@@ -298,7 +307,7 @@ COMPLETION_REVIEW_SOURCE_DIRECTORY = f"{CONTRACT_REVIEW_DIRECTORY}/candidate-sou
 COMPLETION_REVIEW_PURPOSE = (
     "Independently verify every enforced task policy against the exact delivered candidate."
 )
-COMPLETION_REVIEW_QUESTION = (
+_PREVIOUS_COMPLETION_REVIEW_QUESTION = (
     "Does the delivered candidate satisfy every non_negotiable_constraint and avoid "
     "every forbidden_substitution in the effective_contract embedded in the review "
     "subject? Review implementation behavior; approval is forbidden for a contract-only "
@@ -313,6 +322,7 @@ COMPLETION_REVIEW_QUESTION = (
     "terminal delivery receipt or completion transition from this pre-terminal reviewer, "
     "and do not treat their honest pending state as a policy-family violation."
 )
+COMPLETION_REVIEW_QUESTION = f"{_PREVIOUS_COMPLETION_REVIEW_QUESTION} {DATA_RETENTION_AUTHORITY}"
 COMPLETION_REVIEW_EXCLUSIONS = [
     "Behavior outside the effective contract and exact delivered candidate."
 ]
@@ -993,7 +1003,8 @@ def unsatisfied_policy_families(
             raise ValueError("completion review context is not a diff_review")
         if context["purpose"] != COMPLETION_REVIEW_PURPOSE:
             raise ValueError("completion review purpose is not canonical")
-        if context["question"] != COMPLETION_REVIEW_QUESTION:
+        # A previously bound review remains evidence for its exact subject.
+        if context["question"] not in {COMPLETION_REVIEW_QUESTION, _PREVIOUS_COMPLETION_REVIEW_QUESTION}:
             raise ValueError("completion review question is not canonical")
         if context["exclusions"] != COMPLETION_REVIEW_EXCLUSIONS:
             raise ValueError("completion review exclusions are not canonical")

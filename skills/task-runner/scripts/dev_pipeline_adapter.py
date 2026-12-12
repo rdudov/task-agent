@@ -40,6 +40,7 @@ try:
     )
     from .task_contract import (
         PASSING_EVIDENCE_RESULTS,
+        DATA_RETENTION_AUTHORITY,
         enforced_live_evidence,
         enforced_policy_families,
         enforced_review_verdict,
@@ -63,6 +64,7 @@ except ImportError:
     )
     from task_contract import (
         PASSING_EVIDENCE_RESULTS,
+        DATA_RETENTION_AUTHORITY,
         enforced_live_evidence,
         enforced_policy_families,
         enforced_review_verdict,
@@ -202,6 +204,7 @@ def prepare_owner_instruction(task_dir: Path) -> Path:
         "Before writing code, use this order: do nothing; remove or disable; configure "
         "or reuse; simplify; only then add the smallest necessary code. Briefly justify "
         "why the observed gap could not be closed by an earlier option.\n\n"
+        f"{DATA_RETENTION_AUTHORITY} Include this rule in target instructions for review packets you prepare.\n\n"
         f"Publish substantive live progress to `{task_dir / 'progress.json'}` using this "
         "version 1 contract:\n\n"
         "- Write `schema_version: 1`, a concrete `activity`, and `updated_at`.\n"

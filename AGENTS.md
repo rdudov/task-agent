@@ -4,6 +4,10 @@
 
 This repository contains a generic assistant workspace built around autonomous agent workflows.
 
+
+Only the data owner decides retention, redaction and deletion. Raise undecided privacy
+concerns as a separate plain-language question for that owner. See `docs/task-execution.md`.
+
 ## Core Rule
 
 Any substantial change to the agent engine must update documentation for both agents and humans in the same change.

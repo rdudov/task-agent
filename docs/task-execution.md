@@ -4,6 +4,12 @@
 
 This document describes the parent-child execution model for non-trivial tasks.
 
+
+The data-owner policy in `task_contract.DATA_RETENTION_AUTHORITY` applies to
+standard authors, statement reviewers, technical and product reviewers, and
+the dev-pipeline owner and review packets. Existing access, credential, and
+publication boundaries still apply.
+
 ## Recommended Model
 
 1. Apply the substantial-request check from `AGENTS.md`. Default to a task directory unless the request is clearly trivial or the user explicitly opts out.

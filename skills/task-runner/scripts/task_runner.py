@@ -50,6 +50,7 @@ try:  # package install
         COMPLETION_REVIEW_QUESTION,
         COMPLETION_REVIEW_RUN,
         COMPLETION_REVIEW_SUBJECT,
+        DATA_RETENTION_AUTHORITY,
         completion_review_bound_materials,
         completion_review_evidence,
         completion_review_subject,
@@ -95,6 +96,7 @@ except ImportError:  # direct repository script
         COMPLETION_REVIEW_QUESTION,
         COMPLETION_REVIEW_RUN,
         COMPLETION_REVIEW_SUBJECT,
+        DATA_RETENTION_AUTHORITY,
         completion_review_bound_materials,
         completion_review_evidence,
         completion_review_subject,
@@ -567,6 +569,7 @@ Role: independent reviewer.
         role = f"\nConfigured target repository: `{repository_text}`.\n"
     return f"""You are the child execution agent for task directory: {task_dir}
 {role}
+{DATA_RETENTION_AUTHORITY}
 
 Before doing substantial work:
 {opening_steps}
