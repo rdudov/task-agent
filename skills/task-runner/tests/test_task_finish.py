@@ -382,6 +382,27 @@ class RepeatedCleanupTests(Workspace):
         )
         self.assertTrue(self.clone.exists())
 
+    def test_an_unchanged_answer_is_not_recorded_again(self) -> None:
+        commit(self.clone, "late.txt")
+        task_workspace.record_completed_workspace_cleanup(self.task, require_finished_run=True)
+        trace = (self.task / "trace.md").read_text()
+        now = dt.datetime(2026, 12, 22, tzinfo=dt.timezone.utc)
+
+        results = task_workspace.retry_retained_cleanups(self.tasks, is_closed=lambda task: True, now=now)
+
+        self.assertEqual(results[0]["reason"], "head_unreachable")
+        self.assertEqual((self.task / "trace.md").read_text(), trace)
+
+    def test_a_task_whose_kept_copies_are_all_gone_is_not_repeated(self) -> None:
+        commit(self.clone, "late.txt")
+        task_workspace.record_completed_workspace_cleanup(self.task, require_finished_run=True)
+        subprocess.run(["rm", "-rf", str(self.clone)], check=True)
+        now = dt.datetime(2026, 12, 22, tzinfo=dt.timezone.utc)
+
+        self.assertEqual(
+            task_workspace.retry_retained_cleanups(self.tasks, is_closed=lambda task: True, now=now), []
+        )
+
     def test_the_repeat_runs_at_most_once_an_hour(self) -> None:
         calls = []
         with unittest.mock.patch.object(

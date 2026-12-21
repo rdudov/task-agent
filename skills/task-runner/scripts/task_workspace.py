@@ -495,6 +495,7 @@ def record_completed_workspace_cleanup(
     *,
     require_finished_run: bool = False,
     label: str = "Terminal",
+    record_unchanged: bool = True,
 ) -> dict[str, Any] | None:
     """Run and record the existing cleanup owner after accepted completion.
 
@@ -538,6 +539,10 @@ def record_completed_workspace_cleanup(
                 return prior
 
         result = cleanup_task_workspaces(task_dir, runner_meta)
+        if not record_unchanged and result == prior:
+            # A repeat that finds what the last attempt found adds nothing to
+            # the record, and an hourly repeat must not fill the trace.
+            return result
         runner_meta["workspace_cleanup"] = result
         temporary = runner_meta_path.with_suffix(".json.tmp")
         temporary.write_text(json.dumps(runner_meta, indent=2) + "\n", encoding="utf-8")
@@ -747,6 +752,9 @@ def retry_retained_cleanups(
         kept = [prior.get("path")] + [
             item.get("path") for item in prior.get("workspaces", []) if isinstance(item, dict)
         ]
+        if not any(isinstance(path, str) and Path(path).exists() for path in kept):
+            # Nothing that was kept is still there: there is nothing to clean.
+            continue
         if finished > current - dt.timedelta(days=IN_TASK_COPY_RETENTION_DAYS) and any(
             isinstance(path, str) and _is_below(Path(path).resolve(), task_dir.resolve())
             for path in kept
@@ -754,7 +762,7 @@ def retry_retained_cleanups(
             continue
         try:
             result = record_completed_workspace_cleanup(
-                task_dir, require_finished_run=True, label="Repeated"
+                task_dir, require_finished_run=True, label="Repeated", record_unchanged=False
             )
         except Exception as exc:  # One unreadable task must not stop the rest.
             result = {"outcome": "retained", "reason": f"cleanup_error: {exc}"}
