@@ -220,15 +220,15 @@ class TemporaryInventoryTests(Workspace):
 class MissingInventoryTests(Workspace):
     """A task created after the inventory became mandatory has to carry one."""
 
-    def require_since(self, date: str) -> None:
+    def require_from(self, number: int) -> None:
         (self.root / "products.json").write_text(
-            json.dumps({"schema_version": 1, "finish_record_required_since": date,
+            json.dumps({"schema_version": 1, "finish_record_required_from_task": number,
                         "hosts": {}, "products": []}),
             encoding="utf-8",
         )
 
     def test_a_new_task_without_an_inventory_is_refused(self) -> None:
-        self.require_since("2026-12-21")
+        self.require_from(700)
 
         report = task_finish.finish_report(self.task)
 
@@ -236,13 +236,13 @@ class MissingInventoryTests(Workspace):
         self.assertIn("finish.json is missing", report["problems"][0])
 
     def test_an_empty_inventory_closes_at_the_first_attempt(self) -> None:
-        self.require_since("2026-12-21")
+        self.require_from(700)
         self.finish_record(temporary=[], remainder=[])
 
         self.assertTrue(task_finish.finish_report(self.task)["finished"])
 
     def test_a_task_created_before_the_rule_closes_as_before(self) -> None:
-        self.require_since("2026-12-22")
+        self.require_from(701)
 
         self.assertTrue(task_finish.finish_report(self.task)["finished"])
 

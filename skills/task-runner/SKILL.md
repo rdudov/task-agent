@@ -1195,9 +1195,10 @@ are what the task carries on purpose and are never a reason to refuse.
    the named `host` (over ssh) or here. An item with `keep: {owner,
    return_event}` is a wait. The task creator writes an empty `finish.json` with
    every new task, so an empty list means "nothing temporary" and a missing file
-   means "no inventory". A missing file is refused for tasks whose frontmatter
-   `date` is on or after the table's `finish_record_required_since`; older tasks
-   and workspaces without that key close as before.
+   means "no inventory". A missing file is refused for tasks numbered from the
+   table's `finish_record_required_from_task` on (the first number allocated
+   after the installation began writing it); older tasks and workspaces without
+   that key close as before.
 5. Remainder: every `remainder` entry names `what`, `owner` and `return_event`;
    one that also names a `product` excuses that product's release as a wait.
 

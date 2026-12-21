@@ -21,9 +21,10 @@ Five questions are asked, each from an owner that already exists:
    root the table declares for their machine;
 4. cleaned up -- the task has its inventory of temporary things
    (`finish.json` `temporary`, written empty by the task creator) and nothing in
-   it is still there. A missing inventory is refused only for tasks created on
-   or after the table's `finish_record_required_since` date, so tasks that
-   predate the inventory close as before;
+   it is still there. A missing inventory is refused only for tasks numbered
+   from the table's `finish_record_required_from_task` on -- the first number
+   allocated after the installation began writing it -- so tasks that predate
+   the inventory close as before;
 5. remainder -- whatever is left on purpose is written down with what it is,
    who owns it and the event that brings it back (`finish.json` `remainder`).
 
@@ -62,7 +63,7 @@ PRODUCTS_FILE_NAME = "products.json"
 REMOTE_TIMEOUT_SECONDS = 20
 TEMPORARY_KINDS = ("path", "tmux", "unit", "pid")
 REMAINDER_FIELDS = ("what", "owner", "return_event")
-REQUIRED_SINCE_FIELD = "finish_record_required_since"
+REQUIRED_FROM_FIELD = "finish_record_required_from_task"
 
 
 class _Host:
@@ -129,21 +130,18 @@ def _read_json(path: Path) -> tuple[dict[str, Any], str | None]:
 
 def _missing_record_problem(task_dir: Path, table: dict[str, Any]) -> str | None:
     """A task created after the inventory became mandatory has to carry one."""
-    since = table.get(REQUIRED_SINCE_FIELD)
-    if not isinstance(since, str) or (task_dir / FINISH_RECORD_NAME).exists():
+    first = table.get(REQUIRED_FROM_FIELD)
+    if not isinstance(first, int) or (task_dir / FINISH_RECORD_NAME).exists():
         return None
-    try:
-        text = (task_dir / "task.md").read_text(encoding="utf-8")
-    except (OSError, UnicodeError):
-        return None
-    created = re.search(r'(?m)^date:\s*"?(\d{4}-\d{2}-\d{2})', text)
-    if created is None or created.group(1) < since:
+    number = re.match(r"(\d+)-", task_dir.name)
+    if number is None or int(number.group(1)) < first:
         return None
     return (
-        f"{FINISH_RECORD_NAME} is missing: a task created on {created.group(1)} keeps "
-        "its inventory of temporary things there from creation. Write what this "
-        "task created and on which machine under `temporary` (an empty list when "
-        "it created nothing), and what is left on purpose under `remainder`"
+        f"{FINISH_RECORD_NAME} is missing: task {int(number.group(1))} was created after "
+        "every new task began keeping its inventory of temporary things there. "
+        "Write what this task created and on which machine under `temporary` (an "
+        "empty list when it created nothing), and what is left on purpose under "
+        "`remainder`"
     )
 
 
