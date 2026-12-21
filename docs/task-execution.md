@@ -10,6 +10,18 @@ standard authors, statement reviewers, technical and product reviewers, and
 the dev-pipeline owner and review packets. Existing access, credential, and
 publication boundaries still apply.
 
+## Assessing review findings
+
+The runner passes `task_contract.REVIEW_MATERIALITY` to standard authors,
+coordinators and reviewers, the dev-pipeline owner and the bounded completion
+reviewer. Check the original request, baseline and user impact before choosing
+a repair. For example, a forced timing change can reveal a real regression
+without establishing how often it happens. Recheck the everyday workflow
+alongside the reported case. A rare duplicate charge still warrants repair.
+If the premise is wrong, provide evidence through the existing review path.
+The author cannot waive independent approval. Earlier bound questions remain
+valid only under the existing subject and evidence checks.
+
 ## Recommended Model
 
 1. Apply the substantial-request check from `AGENTS.md`. Default to a task directory unless the request is clearly trivial or the user explicitly opts out.

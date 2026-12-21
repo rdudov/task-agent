@@ -25,6 +25,7 @@ def _load_task_runner_module():
 
 
 task_runner = _load_task_runner_module()
+from task_contract import REVIEW_MATERIALITY  # noqa: E402
 
 
 class ChildLifecycleTests(unittest.TestCase):
@@ -403,7 +404,8 @@ class ChildPromptContractTests(unittest.TestCase):
             f"The configured target repository is `{expected_list}`.",
             reviewer_prompt,
         )
-        for prompt in (author_prompt, multi_repo_prompt, reviewer_prompt):
+        for prompt in (author_prompt, multi_repo_prompt, reviewer_prompt, repository_less_prompt):
+            self.assertEqual(prompt.count(REVIEW_MATERIALITY), 1)
             self.assertNotIn("PosixPath", prompt)
             self.assertNotIn("[PosixPath", prompt)
         self.assertNotIn("Configured target repository", repository_less_prompt)
@@ -456,6 +458,7 @@ class ChildPromptContractTests(unittest.TestCase):
                 product_review_packet=packet,
                 review_admission_record={"admission_id": "review-1"},
             )
+        self.assertEqual(prompt.count(REVIEW_MATERIALITY), 1)
         self.assertIn("Role: fresh independent product and technical reviewer", prompt)
         self.assertIn("1. Read only", prompt)
         self.assertIn("User job:", prompt)
@@ -497,6 +500,7 @@ class ChildPromptContractTests(unittest.TestCase):
                 statement_author_runner="codex",
                 review_admission_record={"admission_id": "statement-review-1"},
             )
+        self.assertEqual(prompt.count(REVIEW_MATERIALITY), 1)
         self.assertIn("Role: fresh independent statement product reviewer", prompt)
         self.assertIn("Do not inspect implementation code, diffs, tests", prompt)
         self.assertIn("complete readable statement", prompt)

@@ -835,6 +835,13 @@ class CoreCommandTests(unittest.TestCase):
         defaults.update(overrides)
         return argparse.Namespace(**defaults)
 
+    def test_owner_and_completion_reviewer_share_the_standard_review_rule(self) -> None:
+        from task_contract import COMPLETION_REVIEW_QUESTION, REVIEW_MATERIALITY
+
+        instruction = dev_pipeline_adapter.prepare_owner_instruction(make_task(self.tmp))
+        self.assertEqual(instruction.read_text(encoding="utf-8").count(REVIEW_MATERIALITY), 1)
+        self.assertEqual(COMPLETION_REVIEW_QUESTION.count(REVIEW_MATERIALITY), 1)
+
     def test_the_command_uses_the_public_owner_interface(self) -> None:
         task_dir = make_task(self.tmp)
         instruction = dev_pipeline_adapter.prepare_owner_instruction(task_dir)

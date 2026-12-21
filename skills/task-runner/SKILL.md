@@ -19,6 +19,10 @@ remove or disable; configure or reuse; simplify; only then add the smallest
 necessary code and state why the observed gap required it. Independent review
 treats avoidable code or needless complexity as a defect.
 
+Apply the shared review guidance from `task_contract.REVIEW_MATERIALITY`
+when assessing findings. See [Assessing review findings](../../docs/task-execution.md#assessing-review-findings)
+for how to challenge a proposed fix while preserving independent approval.
+
 ## Artifacts
 
 The runner expects:

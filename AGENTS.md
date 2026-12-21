@@ -17,6 +17,8 @@ remove or disable unnecessary behavior; configure or reuse the existing path;
 simplify the existing implementation; only then write the smallest necessary
 code. New code carries the burden of proof. A reviewer treats avoidable code or
 a more complex mechanism as a defect even when tests pass.
+Follow the [shared review guidance](docs/task-execution.md#assessing-review-findings)
+for independent assessment of findings and ordinary workflow regressions.
 
 A substantial change includes:
 

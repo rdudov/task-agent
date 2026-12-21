@@ -21,6 +21,22 @@ DATA_RETENTION_AUTHORITY = (
 )
 
 
+REVIEW_MATERIALITY = (
+    "Within your assigned scope, assess each finding independently. Reviewers should "
+    "request rework only for a concrete requirement gap or material risk. Identify the "
+    "affected path, evidence and user impact. Separate observed failures from forced "
+    "scenarios. Say when frequency is unknown. A hypothetical edge case or severity "
+    "label alone cannot justify rework. Rare failures can still be critical, especially "
+    "for data, access, charges or unintended actions. Authors and coordinators must "
+    "check the premise against the original request and baseline before accepting a "
+    "proposed fix. Explain disputed findings with evidence. Prefer removing or "
+    "narrowing the cause to adding special cases. Verify the ordinary workflow and "
+    "the reported case together. Reject fixes that break the ordinary workflow. "
+    "Preserve explicit requirements and independent review. "
+    "Escalate unresolved product tradeoffs instead of repeating unchanged reviews."
+)
+
+
 DEFAULT_REVIEW_VERDICT = {
     "path": "findings.md",
     "allowed": ["approved", "rework"],
@@ -322,7 +338,8 @@ _PREVIOUS_COMPLETION_REVIEW_QUESTION = (
     "terminal delivery receipt or completion transition from this pre-terminal reviewer, "
     "and do not treat their honest pending state as a policy-family violation."
 )
-COMPLETION_REVIEW_QUESTION = f"{_PREVIOUS_COMPLETION_REVIEW_QUESTION} {DATA_RETENTION_AUTHORITY}"
+_RETENTION_REVIEW_QUESTION = f"{_PREVIOUS_COMPLETION_REVIEW_QUESTION} {DATA_RETENTION_AUTHORITY}"
+COMPLETION_REVIEW_QUESTION = f"{_RETENTION_REVIEW_QUESTION} {REVIEW_MATERIALITY}"
 COMPLETION_REVIEW_EXCLUSIONS = [
     "Behavior outside the effective contract and exact delivered candidate."
 ]
@@ -1004,7 +1021,11 @@ def unsatisfied_policy_families(
         if context["purpose"] != COMPLETION_REVIEW_PURPOSE:
             raise ValueError("completion review purpose is not canonical")
         # A previously bound review remains evidence for its exact subject.
-        if context["question"] not in {COMPLETION_REVIEW_QUESTION, _PREVIOUS_COMPLETION_REVIEW_QUESTION}:
+        if context["question"] not in {
+            COMPLETION_REVIEW_QUESTION,
+            _RETENTION_REVIEW_QUESTION,
+            _PREVIOUS_COMPLETION_REVIEW_QUESTION,
+        }:
             raise ValueError("completion review question is not canonical")
         if context["exclusions"] != COMPLETION_REVIEW_EXCLUSIONS:
             raise ValueError("completion review exclusions are not canonical")
