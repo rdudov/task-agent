@@ -344,6 +344,27 @@ class RepeatedCleanupTests(Workspace):
         self.assertEqual(json.loads(meta_path.read_text())["workspace_cleanup"]["outcome"], "removed")
         self.assertIn("Repeated workspace cleanup: removed", (self.task / "trace.md").read_text())
 
+    def test_a_copy_inside_the_task_directory_waits_fourteen_days(self) -> None:
+        inside = self.task / "product"
+        git(self.root, "clone", "-q", str(self.origin), str(inside))
+        self.grant(inside, grants_write=True)
+        commit(inside, "late.txt")
+        task_workspace.record_completed_workspace_cleanup(self.task, require_finished_run=True)
+        git(inside, "push", "-q", "origin", "main")
+        finished = dt.datetime(2026, 12, 21, 10, tzinfo=dt.timezone.utc)
+
+        early = task_workspace.retry_retained_cleanups(
+            self.tasks, is_closed=lambda task: True, now=finished + dt.timedelta(days=2)
+        )
+        self.assertEqual(early, [])
+        self.assertTrue(inside.exists())
+
+        late = task_workspace.retry_retained_cleanups(
+            self.tasks, is_closed=lambda task: True, now=finished + dt.timedelta(days=15)
+        )
+        self.assertEqual(late[0]["outcome"], "removed")
+        self.assertFalse(inside.exists())
+
     def test_an_open_task_or_an_old_one_is_not_repeated(self) -> None:
         commit(self.clone, "late.txt")
         task_workspace.record_completed_workspace_cleanup(self.task, require_finished_run=True)

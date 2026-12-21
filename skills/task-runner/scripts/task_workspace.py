@@ -695,7 +695,10 @@ RETRYABLE_RETENTIONS = frozenset(
         "some_task_workspaces_retained",
     }
 )
-RETRY_WINDOW_DAYS = 30
+RETRY_WINDOW_DAYS = 45
+# Repository copies inside a task directory are kept this long after the task
+# closes (owner decision of 2026-12-21); copies elsewhere go once published.
+IN_TASK_COPY_RETENTION_DAYS = 14
 RETRY_INTERVAL_SECONDS = 3600
 RETRY_STAMP = Path(".state") / "workspace-cleanup-retry.json"
 
@@ -714,8 +717,9 @@ def retry_retained_cleanups(
     installation and live acceptance -- and nobody asked the cleanup again, so
     the workspace stayed for good. This asks again, through the same owner and
     with the same safety predicates, for every closed task whose last recorded
-    outcome was a retention that time can resolve. Only `runner.json` files are
-    read; task payloads are never walked.
+    outcome was a retention that time can resolve. A task holding a kept copy
+    inside its own directory waits `IN_TASK_COPY_RETENTION_DAYS` after it
+    finished. Only `runner.json` files are read; task payloads are never walked.
     """
     current = now or dt.datetime.now(dt.timezone.utc)
     oldest = current - dt.timedelta(days=RETRY_WINDOW_DAYS)
@@ -739,6 +743,14 @@ def retry_retained_cleanups(
         if finished.tzinfo is None:
             finished = finished.replace(tzinfo=dt.timezone.utc)
         if finished < oldest or not is_closed(task_dir):
+            continue
+        kept = [prior.get("path")] + [
+            item.get("path") for item in prior.get("workspaces", []) if isinstance(item, dict)
+        ]
+        if finished > current - dt.timedelta(days=IN_TASK_COPY_RETENTION_DAYS) and any(
+            isinstance(path, str) and _is_below(Path(path).resolve(), task_dir.resolve())
+            for path in kept
+        ):
             continue
         try:
             result = record_completed_workspace_cleanup(

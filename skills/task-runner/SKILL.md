@@ -1215,8 +1215,11 @@ whose commit no remote has. Publication usually comes later, so that clone used
 to stay for good (product task 1949). Every finished run now also repeats the
 same cleanup, at most once an hour per workspace
 (`.state/workspace-cleanup-retry.json`), for every closed task finished within
-the last 30 days whose recorded outcome is a retention that time can resolve:
-unpublished, dirty, a live process, a failed fetch or removal. It reads only
+the last 45 days whose recorded outcome is a retention that time can resolve:
+unpublished, dirty, a live process, a failed fetch or removal. A kept copy
+inside the task directory waits 14 days after the task finished, because the
+owner keeps repository copies in a task that long; a copy elsewhere goes as soon
+as it is published. It reads only
 `runner.json` files and uses the same safety predicates; `task_engine.py
 cleanup-retry TASK` runs it on demand for the tasks beside TASK.
 
