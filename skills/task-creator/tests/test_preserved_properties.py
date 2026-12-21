@@ -98,6 +98,26 @@ def seed_repository(repository: Path) -> str:
     return git(repository, "rev-parse", "HEAD")
 
 
+def defer_publication(task: Path, *repositories: Path) -> None:
+    """These tests are about cleanup; their remotes are directories on this disk.
+
+    The finish check that `set-status completed` runs refuses such a remote, so
+    each test records the deferral a person would write for local-only work.
+    """
+    (task / "publication.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "deferred": [
+                    {"repository": str(path), "reason": "test fixture", "owner": "tests"}
+                    for path in repositories
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
 # --- strict path containment ---------------------------------------------------
 
 @pytest.mark.parametrize("token", [
@@ -210,6 +230,7 @@ def test_completed_status_retries_cleanup_for_a_finished_run(repo: Path) -> None
         encoding="utf-8",
     )
 
+    defer_publication(task, workspace)
     run(repo, "set-status", "129", "completed")
 
     assert not workspace.exists()
@@ -244,6 +265,7 @@ def test_completed_status_removes_every_registered_worktree_below_task(
         encoding="utf-8",
     )
 
+    defer_publication(task, canonical)
     run(repo, "set-status", "129", "completed")
 
     assert not first.exists()
@@ -301,6 +323,7 @@ def test_completed_status_leaves_a_running_child_workspace_to_its_watcher(
         encoding="utf-8",
     )
 
+    defer_publication(task, workspace)
     run(repo, "set-status", "129", "completed")
 
     assert workspace.exists()
@@ -320,6 +343,7 @@ def test_parent_owned_completion_skips_live_cleanup_but_finished_cleanup_locks(
     runner_meta_path = runner_dir / "runner.json"
     runner_meta = {"access_grant": {"granted_directories": [str(workspace)]}}
     runner_meta_path.write_text(json.dumps(runner_meta), encoding="utf-8")
+    defer_publication(task, workspace)
     environment = {**os.environ, "TASKS_INDEX_ROOT": str(repo)}
     command = [
         sys.executable,

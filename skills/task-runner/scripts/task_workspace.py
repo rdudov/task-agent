@@ -677,3 +677,126 @@ def drain_task_scope(
         "reason": "empty_except_watcher",
         "terminated_pids": initial,
     }
+
+
+# A retained workspace is retried only for reasons that can change on their own
+# once the task's owner finishes the job: the commit gets published, the tree
+# gets committed, a process exits, the network comes back. A retention that
+# says the path is not the task's own is a decision, not a moment, and stays.
+RETRYABLE_RETENTIONS = frozenset(
+    {
+        "head_unreachable",
+        "dirty",
+        "live_processes",
+        "canonical_fetch_failed",
+        "changed_before_removal",
+        "worktree_remove_failed",
+        "workspace_remove_failed",
+        "some_task_workspaces_retained",
+    }
+)
+RETRY_WINDOW_DAYS = 30
+RETRY_INTERVAL_SECONDS = 3600
+RETRY_STAMP = Path(".state") / "workspace-cleanup-retry.json"
+
+
+def retry_retained_cleanups(
+    tasks_root: Path,
+    *,
+    is_closed,
+    now: dt.datetime | None = None,
+    exclude: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Repeat the terminal cleanup for closed tasks whose workspaces it had to keep.
+
+    The cleanup runs once, when a run finishes, and a workspace whose commit was
+    not yet published is rightly kept. Publication usually comes later -- after
+    installation and live acceptance -- and nobody asked the cleanup again, so
+    the workspace stayed for good. This asks again, through the same owner and
+    with the same safety predicates, for every closed task whose last recorded
+    outcome was a retention that time can resolve. Only `runner.json` files are
+    read; task payloads are never walked.
+    """
+    current = now or dt.datetime.now(dt.timezone.utc)
+    oldest = current - dt.timedelta(days=RETRY_WINDOW_DAYS)
+    results: list[dict[str, Any]] = []
+    for runner_json in sorted(tasks_root.glob("*/.runner/runner.json")):
+        task_dir = runner_json.parents[1]
+        if exclude is not None and task_dir.resolve() == exclude.resolve():
+            continue
+        try:
+            meta = json.loads(runner_json.read_text(encoding="utf-8"))
+            finished = dt.datetime.fromisoformat(str(meta.get("finished_at")))
+        except (OSError, UnicodeError, ValueError, TypeError):
+            continue
+        prior = meta.get("workspace_cleanup")
+        if (
+            not isinstance(prior, dict)
+            or prior.get("outcome") != "retained"
+            or prior.get("reason") not in RETRYABLE_RETENTIONS
+        ):
+            continue
+        if finished.tzinfo is None:
+            finished = finished.replace(tzinfo=dt.timezone.utc)
+        if finished < oldest or not is_closed(task_dir):
+            continue
+        try:
+            result = record_completed_workspace_cleanup(
+                task_dir, require_finished_run=True, label="Repeated"
+            )
+        except Exception as exc:  # One unreadable task must not stop the rest.
+            result = {"outcome": "retained", "reason": f"cleanup_error: {exc}"}
+        if result is not None:
+            results.append(
+                {
+                    "task": task_dir.name,
+                    "outcome": result.get("outcome"),
+                    "reason": result.get("reason"),
+                }
+            )
+    return results
+
+
+def retry_retained_cleanups_if_due(
+    tasks_root: Path, *, is_closed, exclude: Path | None = None
+) -> list[dict[str, Any]] | None:
+    """Run the repeat at most once an hour per workspace; None when not due.
+
+    Every finished run calls this, which is what makes the repeat happen without
+    anyone remembering it; the stamp keeps a busy host from repeating it after
+    every run.
+    """
+    stamp = tasks_root.resolve().parent / RETRY_STAMP
+    now = dt.datetime.now(dt.timezone.utc)
+    try:
+        last = dt.datetime.fromisoformat(
+            json.loads(stamp.read_text(encoding="utf-8"))["started_at"]
+        )
+        if (now - last).total_seconds() < RETRY_INTERVAL_SECONDS:
+            return None
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError):
+        pass
+    try:
+        stamp.parent.mkdir(parents=True, exist_ok=True)
+        stamp.write_text(json.dumps({"started_at": now.isoformat()}) + "\n", encoding="utf-8")
+    except OSError:
+        return None
+    results = retry_retained_cleanups(
+        tasks_root, is_closed=is_closed, now=now, exclude=exclude
+    )
+    try:
+        stamp.write_text(
+            json.dumps(
+                {
+                    "started_at": now.isoformat(),
+                    "finished_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+                    "results": results,
+                },
+                ensure_ascii=False,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
+    return results

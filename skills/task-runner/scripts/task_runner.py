@@ -42,6 +42,7 @@ try:  # package install
         complete_task_metadata,
         completion_ready,
         independent_review_blocker,
+        task_status,
     )
     from .task_contract import (
         COMPLETION_REVIEW_CONTEXT,
@@ -89,6 +90,7 @@ except ImportError:  # direct repository script
         complete_task_metadata,
         completion_ready,
         independent_review_blocker,
+        task_status,
     )
     from task_contract import (
         COMPLETION_REVIEW_CONTEXT,
@@ -662,7 +664,9 @@ While working:
   errors, and record that evidence. If it is deferred or blocked, say so explicitly.
 - If you change task lifecycle, task artifact structure, skill discovery or execution, agent orchestration, restore behavior, or resume behavior, update the relevant project docs in the same source change.
 - Completion refuses a repository you were granted, or a Git worktree you created inside the task directory, whose working tree is dirty or whose commits no remote off this machine has — on every branch you leave behind, not only the one checked out, and measured by asking the remote rather than by your local `refs/remotes`. A remote that is a directory on this machine does not count: pushing there leaves every copy on this disk. Commit and push after verification.
-- If the task requires local-only work, or publication is genuinely blocked, that refusal is cleared only by an explicit record in `{task_dir}/publication.json`: `{{"schema_version": 1, "deferred": [{{"repository": "...", "reason": "why it stays here", "owner": "who will send it"}}]}}`. Deciding to leave work unsent is the user's call or that of the role that makes it, so do not write that record to get past the gate on your own judgement.
+- If the task requires local-only work, or publication is genuinely blocked, that refusal is cleared only by an explicit record in `{task_dir}/publication.json`: `{{"schema_version": 1, "deferred": [{{"repository": "...", "reason": "why it stays here", "owner": "who will send it"}}]}}`. Deciding to leave work unsent is the user's call or that of the role that makes it, so do not write that record to get past the gate on your own judgement. A deferral entry may add `"branch": "<name>"` to hold back only that branch: keep a held change on its own branch so it does not hold back the rest of the repository.
+- The finish check runs before a task can be closed, here and at every `set-status ... completed`. Record each temporary thing you create — directory, clone, process, tmux session, systemd unit, test data — on whichever machine, in `{task_dir}/finish.json` when you create it: `{{"schema_version": 1, "temporary": [{{"host": "<machine name from the product table, omit for this one>", "path": "...", "purpose": "..."}}], "remainder": []}}` (instead of `path`: `tmux`, `unit` or `pid`). Remove each item before finishing and keep its line; the check refuses while one still exists. Anything deliberately left undone goes into `remainder` as `{{"what": "...", "owner": "...", "return_event": "..."}}` (add `"product": "<name>"` when it is a release that waits), and is reported as a wait, not as forgotten work. Work written to a repository listed in the installation's product table (`products.json`) must be installed where that table says, with its services restarted after the commit.
+- Keep test scratch directories (for example pytest `--basetemp`), runtime copies, environments and repository copies outside the task directory, and remove them after the run. Evidence keeps the command, the commit, the digest of the dependency lock file and the test report, not a copy of the runtime.
 - If verification is blocked, record the reason and current repository state in task artifacts before finishing.
 
 Before finishing:
@@ -3056,14 +3060,26 @@ def apply_terminal_scope_cleanup(
 def apply_terminal_workspace_cleanup(
     task_dir: Path, state: str | None, *, recovered: bool = False
 ) -> str | None:
-    """Clean the recorded target only after durable completion is accepted."""
-    if state != "completed":
-        return state
-    label = "Recovered terminal" if recovered else "Terminal"
-    task_workspace.record_completed_workspace_cleanup(
-        task_dir,
-        label=label,
-    )
+    """Clean the recorded target only after durable completion is accepted.
+
+    Every finished run also repeats, at most hourly, the cleanup of other closed
+    tasks whose workspaces had to be kept, because their work was published
+    later; see `task_workspace.retry_retained_cleanups`.
+    """
+    if state == "completed":
+        label = "Recovered terminal" if recovered else "Terminal"
+        task_workspace.record_completed_workspace_cleanup(
+            task_dir,
+            label=label,
+        )
+    try:
+        task_workspace.retry_retained_cleanups_if_due(
+            task_dir.parent,
+            is_closed=lambda other: task_status(other) == "completed",
+            exclude=task_dir,
+        )
+    except Exception as exc:  # The repeat must never change this run's outcome.
+        append_trace(task_dir, f"Repeated workspace cleanup of other tasks failed: {exc}")
     return state
 
 

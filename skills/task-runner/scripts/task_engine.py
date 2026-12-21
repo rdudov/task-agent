@@ -21,6 +21,12 @@ correct the last it wrote.
     task_engine.py admission <task> --repo R   whether R may be written now
     task_engine.py facts <task> [--baseline] [--cursors JSON]
                                      bounded durable run/review news
+    task_engine.py finish <task>     the finish check: what keeps this task open
+                                     and what it waits for on purpose (exit 1
+                                     while anything is unfinished)
+    task_engine.py cleanup-retry <task>
+                                     repeat the workspace cleanup of every closed
+                                     task beside <task> whose workspaces were kept
 """
 
 from __future__ import annotations
@@ -33,7 +39,7 @@ from pathlib import Path
 from typing import Any
 
 try:
-    from . import review_admission, run_facts, task_phases, write_admission
+    from . import review_admission, run_facts, task_finish, task_phases, task_workspace, write_admission
     from .task_completion import completion_ready, task_reference, task_status
     from .task_contract import contract_gate_status, load_task_contract
     from .task_runner import (
@@ -48,7 +54,9 @@ try:
 except ImportError:
     import review_admission
     import run_facts
+    import task_finish
     import task_phases
+    import task_workspace
     import write_admission
     from task_completion import completion_ready, task_reference, task_status
     from task_contract import contract_gate_status, load_task_contract
@@ -229,6 +237,8 @@ def main(argv: list[str] | None = None) -> int:
         ("actuality", "Print observed freshness for a task."),
         ("admission", "Print whether this task may write a Git repository now."),
         ("facts", "Read incremental durable run/review facts."),
+        ("finish", "Run the finish check; exit 1 while work is unfinished."),
+        ("cleanup-retry", "Repeat the kept workspace cleanup of closed tasks."),
     ):
         sub = subparsers.add_parser(name, help=help_text)
         sub.add_argument("task_dir")
@@ -251,6 +261,18 @@ def main(argv: list[str] | None = None) -> int:
         payload = actuality(task_dir)
     elif args.command == "facts":
         payload = facts(task_dir, json.loads(args.cursors), baseline=args.baseline)
+    elif args.command == "finish":
+        payload = task_finish.finish_report(task_dir)
+        print(json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False))
+        return 0 if payload["finished"] else 1
+    elif args.command == "cleanup-retry":
+        payload = {
+            "schema_version": 1,
+            "results": task_workspace.retry_retained_cleanups(
+                task_dir.parent,
+                is_closed=lambda other: task_status(other) == "completed",
+            ),
+        }
     else:
         repository = Path(args.repo).expanduser()
         if not repository.is_dir():

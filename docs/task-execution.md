@@ -707,7 +707,8 @@ Recommended artifacts:
 - `findings.md`
 - `sources.md`
 - `progress.json` — substantive live progress during a long run
-- `publication.json` — why a repository this task holds stays unpushed, and who will send it
+- `publication.json` — why a repository this task holds stays unpushed (or one `branch` of it), and who will send it
+- `finish.json` — the inventory of temporary things the task created, on which machine, and the remainder it leaves on purpose; read by the finish check
 - `deliverables/` and `deliverables/manifest.json` — explicitly requested output files
 
 Reusable local lookup context, such as repositories, important paths, recurring commands, or where prior artifacts live, should be recorded under `data/`. This template includes `data/local-projects.example.md` as a generic starting point.
@@ -761,7 +762,9 @@ A repository that stays unpublished on purpose is named in the task's own `publi
 }
 ```
 
-Every field is required and must be non-empty; a record that cannot be read, or an entry missing one of them, defers nothing and is itself named in the refusal. The decision to leave work unsent belongs to a person or to the role that makes it, so a child does not write this record on its own judgement to get past the gate — and nothing pushes on a person's behalf either.
+An entry may add `"branch"` to hold back that branch only; the rest of the repository is still judged. A repository the task could only read is not judged at all. Every other field is required and must be non-empty; a record that cannot be read, or an entry missing one of them, defers nothing and is itself named in the refusal. The decision to leave work unsent belongs to a person or to the role that makes it, so a child does not write this record on its own judgement to get past the gate — and nothing pushes on a person's behalf either.
+
+Publication is one of five questions of the finish check, which runs at every close — in the completion decision and in `tasks_index.py set-status ... completed` alike: delivered, released (published, installed where the workspace's `products.json` says, services restarted after the commit), preserved (under a backup root), cleaned up (the `finish.json` inventory is gone) and the remainder written down. Refusals list what is not done; deliberate waits are listed apart. `skills/task-runner/SKILL.md` ("The Finish Check") owns the details. Closed tasks whose clones were kept as unpublished are cleaned again automatically after their work is pushed.
 
 Before creating a branch from a remote-tracked base, fetch the remote and fast-forward the base branch. Before pushing, fetch again, rebase or merge onto the latest target branch according to the repository policy, run relevant tests, run the pre-push leak check, and review the outgoing diff. Use force push only when the task explicitly requires rewriting a branch and prefer `--force-with-lease`.
 

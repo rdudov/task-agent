@@ -406,7 +406,7 @@ class RemotesOnThisMachineTests(unittest.TestCase):
         ready, reason = task_completion.completion_ready(self.task, workflow="standard")
 
         self.assertFalse(ready)
-        self.assertEqual(reason.gate, "git_publication")
+        self.assertEqual(reason.gate, "finish_check")
         self.assertIn("no remote off this machine", reason)
 
     def test_pushing_to_a_directory_beside_the_clone_is_still_one_disk(self) -> None:
@@ -521,7 +521,7 @@ class CompletionRefusesUnpublishedWorkTests(unittest.TestCase):
         ready, reason = task_completion.completion_ready(self.task, workflow="standard")
 
         self.assertFalse(ready)
-        self.assertEqual(reason.gate, "git_publication")
+        self.assertEqual(reason.gate, "finish_check")
         self.assertEqual(reason.owner, task_completion.ENGINE_OWNED_COMPLETION_GATE)
         self.assertIn("1 commit on branch main", reason)
         self.assertIn(str(self.task / "publication.json"), reason)

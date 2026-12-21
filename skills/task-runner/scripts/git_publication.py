@@ -276,8 +276,13 @@ def _local_history(repository: Path) -> list[tuple[str, str]]:
     return history
 
 
-def _unpublished_history(repository: Path) -> str | None:
-    """Say what this repository's refs hold that its remotes do not, or nothing."""
+def _unpublished_history(
+    repository: Path, held_branches: frozenset[str] = frozenset()
+) -> str | None:
+    """Say what this repository's refs hold that its remotes do not, or nothing.
+
+    `held_branches` are branches a recorded deferral holds back on purpose.
+    """
     published, unknown_tips, refusal = _remote_commits(repository)
     if refusal is not None:
         return refusal
@@ -285,7 +290,7 @@ def _unpublished_history(repository: Path) -> str | None:
     reported = set(published)
     clauses: list[str] = []
     for label, commit in _local_history(repository):
-        if commit in reported:
+        if commit in reported or label.removeprefix("branch ") in held_branches:
             continue
         counted = _git(
             repository,
@@ -330,34 +335,101 @@ def _shared_history(repository: Path) -> str:
     return str((repository / common.stdout.strip()).resolve())
 
 
-def _deferrals(task_dir: Path) -> tuple[set[Path], str | None]:
-    """Read the task's own deferral record, or say why it cannot be trusted."""
+def deferrals(task_dir: Path) -> tuple[dict[Path, set[str] | None], str | None]:
+    """Read the task's own deferral record, or say why it cannot be trusted.
+
+    An entry may name one `branch`. Then only that branch is held back and every
+    other branch and the working tree of the repository are still judged: one
+    held change must not keep the rest of the repository's work on this disk.
+    An entry without `branch` defers the whole repository.
+    """
     path = task_dir / PUBLICATION_RECORD_NAME
     if not path.is_file():
-        return set(), None
+        return {}, None
     try:
         record = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        return set(), f"{path} cannot be read: {exc}"
+        return {}, f"{path} cannot be read: {exc}"
     if not isinstance(record, dict) or record.get("schema_version") != 1:
-        return set(), f"{path} is not a version 1 publication record"
+        return {}, f"{path} is not a version 1 publication record"
     entries = record.get("deferred")
     if not isinstance(entries, list) or not entries:
-        return set(), f"{path} names no deferred repository under `deferred`"
-    deferred: set[Path] = set()
+        return {}, f"{path} names no deferred repository under `deferred`"
+    deferred: dict[Path, set[str] | None] = {}
     for entry in entries:
         if not isinstance(entry, dict):
-            return set(), f"{path} has a `deferred` entry that is not an object"
+            return {}, f"{path} has a `deferred` entry that is not an object"
         if not all(
             isinstance(entry.get(field), str) and entry[field].strip()
             for field in ("repository", "reason", "owner")
         ):
-            return set(), (
+            return {}, (
                 f"{path} has a `deferred` entry without a non-empty `repository`, "
                 "`reason` and `owner`"
             )
-        deferred.add(Path(entry["repository"]).expanduser().resolve())
+        branch = entry.get("branch")
+        if branch is not None and not (isinstance(branch, str) and branch.strip()):
+            return {}, f"{path} has a `deferred` entry whose `branch` is not a name"
+        repository = Path(entry["repository"]).expanduser().resolve()
+        if branch is None or deferred.get(repository, set()) is None:
+            deferred[repository] = None
+        else:
+            deferred.setdefault(repository, set()).add(branch.strip())
     return deferred, None
+
+
+def _resolved(value: Any) -> Path | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    return Path(value).expanduser().resolve()
+
+
+def held_for_write(task_dir: Path, runner_meta: dict[str, Any]) -> set[Path] | None:
+    """Repositories this task was ever allowed to write, or None if nothing says.
+
+    A launch that could only read a repository cannot have left Git work there:
+    whatever that repository holds unpublished belongs to whoever wrote it. Three
+    existing records answer the question: the write-scope ledger, which opens a
+    scope for every repository a write launch was admitted to; the admission
+    ledger, whose author records carry `grants_write`; and the current run's own
+    grant. When none of them states anything about write access -- a task older
+    than those records -- the answer is unknown and the caller keeps judging
+    every granted repository, as before.
+    """
+    held: set[Path] = set()
+    stated = False
+    try:
+        from . import review_admission, write_admission
+    except ImportError:  # Standalone source-module execution in repository tests.
+        import review_admission  # type: ignore[no-redef]
+        import write_admission  # type: ignore[no-redef]
+    for record in write_admission.read_ledger(task_dir):
+        before = record.get("before")
+        if record.get("record") == write_admission.OPENED and isinstance(before, dict):
+            stated = True
+            for key in ("repository", "worktree"):
+                path = _resolved(before.get(key))
+                if path is not None:
+                    held.add(path)
+    for entry in review_admission.admissions(task_dir):
+        profile = entry.get("access_profile") if isinstance(entry, dict) else None
+        if not isinstance(profile, dict) or not isinstance(profile.get("grants_write"), bool):
+            continue
+        stated = True
+        if profile["grants_write"]:
+            for value in profile.get("target_repositories", []):
+                path = _resolved(value)
+                if path is not None:
+                    held.add(path)
+    grant = runner_meta.get("access_grant")
+    if isinstance(grant, dict) and isinstance(grant.get("grants_write"), bool):
+        stated = True
+        if grant["grants_write"]:
+            for value in grant.get("granted_directories", []):
+                path = _resolved(value)
+                if path is not None:
+                    held.add(path)
+    return held if stated else None
 
 
 def task_repositories(
@@ -372,9 +444,13 @@ def task_repositories(
     unknowns rather than dropped: a set nobody could compute is not an empty set.
     """
     workspaces, failures = task_workspace.task_git_workspaces(task_dir, runner_meta)
+    writable = held_for_write(task_dir, runner_meta)
     repositories: list[Path] = []
     unknown: dict[Path, str] = {}
-    for path, _ownership_proven_by_git in workspaces:
+    for path, ownership_proven_by_git in workspaces:
+        if not ownership_proven_by_git and writable is not None and path not in writable:
+            # Only read here; see `held_for_write`.
+            continue
         if path.is_dir() and not _git(path, "rev-parse", "--git-dir").returncode:
             repositories.append(path)
         elif (path / ".git").exists():
@@ -406,7 +482,7 @@ def publication_problems(
     if not isinstance(runner_meta, dict):
         runner_meta = {}
 
-    deferred, malformed = _deferrals(task_dir)
+    deferred, malformed = deferrals(task_dir)
     problems = []
     if malformed is not None:
         # A record nobody can read is not a decision anybody made, so it defers
@@ -414,12 +490,15 @@ def publication_problems(
         problems.append(malformed)
 
     repositories, unknown = task_repositories(task_dir, runner_meta)
-    problems.extend(problem for path, problem in unknown if path not in deferred)
+    problems.extend(
+        problem for path, problem in unknown if deferred.get(path, set()) is not None
+    )
 
     judged: set[str] = set()
     for repository in repositories:
         history = _shared_history(repository)
-        if repository in deferred:
+        held = deferred.get(repository, set())
+        if repository in deferred and held is None:
             # The person took responsibility for this repository, and a worktree
             # sharing its branches is the same decision.
             judged.add(history)
@@ -430,7 +509,7 @@ def publication_problems(
         if history in judged:
             continue
         judged.add(history)
-        unpublished = _unpublished_history(repository)
+        unpublished = _unpublished_history(repository, frozenset(held or ()))
         if unpublished is not None:
             problems.append(unpublished)
     return problems

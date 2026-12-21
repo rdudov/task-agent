@@ -1061,8 +1061,8 @@ it. `git_publication.py` asks the question once instead, at the moment a task
 tries to close, and `completion_ready` refuses the close on the answer.
 
 The repositories it asks about are the ones the task already names: every
-repository its own author admissions granted, plus every Git worktree registered
-below its task directory — the same set the workspace cleanup owner discovers,
+repository its own author admissions granted for writing, plus every Git
+worktree registered below its task directory — the same set the workspace cleanup owner discovers,
 before cleanup narrows it to what may be deleted. Nothing is scanned, no
 registry of repositories is kept, and a granted directory that is not a Git
 repository is not one of them. A set that could not be computed is not an empty
@@ -1121,6 +1121,14 @@ does not claim it.
 
 An unborn HEAD above a clean tree holds nothing back and is not refused.
 
+A repository the task could only read is not asked about. Whatever such a
+repository holds unpublished belongs to whoever wrote it, and refusing the
+reading task for it sent a read-only audit (product task 2007) to write a
+deferral for two repositories it never touched. Write access is read from the
+records that already state it: the write-scope ledger, the `grants_write` of the
+author admissions, and the current run's grant. A task older than all three is
+judged as before, on every granted repository.
+
 The refusal is engine-owned, which is what lets an approved review still name
 the author as the owner of what is left. Clearing it is the ordinary thing:
 push. The only other way past it is the task's own `publication.json`, naming
@@ -1145,6 +1153,72 @@ a file nobody can read is not a decision anybody made. That record is the
 accountable exception the rule needs, not a formality — the choice to leave work
 unsent stays with the person or role who makes it, and nothing here pushes on
 their behalf either.
+
+An entry may add `"branch": "<name>"`. Then only that branch is held back; the
+working tree and every other branch of the repository are still judged. One held
+change kept on its own branch therefore no longer holds back the rest of the
+repository's work, which is how 28 finished commits once waited for one
+unaccepted change.
+
+### The Finish Check
+
+Reviewed is not finished. `task_finish.py` asks whether the work is finished in
+fact, and both `completion_ready` (as the `finish_check` gate, which includes the
+publication question above) and `tasks_index.py set-status ... completed` ask
+it. Because that command is the one way any session closes a task, the rule holds
+for a launched child, a product session, a direct session and a session on
+another machine alike; `task_engine.py finish TASK` asks it on demand and exits 1
+while anything is unfinished. The answer has two lists: problems, which refuse
+the close and are handed back as the list of what is not done, and waits, which
+are what the task carries on purpose and are never a reason to refuse.
+
+1. Delivered: the registered deliverables pass `deliverables.py`.
+2. Released: the Git work is saved and published (above), and for every product
+   in the installation's product table whose repository the task wrote, the
+   installed version contains the task's HEAD and each listed service is active
+   and was started after that commit. The table is `products.json` at the root
+   of the workspace holding `tasks/`, or `TASK_AGENT_PRODUCTS_FILE`; it names the
+   repository (`owner/name`), branch, host, install path, an optional
+   `installed_commit` command for packages installed elsewhere, services and what
+   counts as temporary, and per host its `ssh` alias, `hostnames` and
+   `backup_roots`. Without a table this question is not asked. Installing by
+   merge or fast-forward keeps the task's HEAD inside the installed version; a
+   squash or cherry-pick does not, and needs a `remainder` entry naming the
+   product.
+3. Preserved: the task directory, and each installation it checks, lie under a
+   backup root of their machine, where the table declares roots.
+4. Cleaned up: nothing in the task's `finish.json` `temporary` inventory still
+   exists — a `path`, `tmux` session, systemd `unit` or `pid`, on the named
+   `host` (over ssh) or here. An item with `keep: {owner, return_event}` is a wait.
+5. Remainder: every `remainder` entry names `what`, `owner` and `return_event`;
+   one that also names a `product` excuses that product's release as a wait.
+
+```json
+{
+  "schema_version": 1,
+  "temporary": [
+    {"host": "mini-tv", "path": "/tmp/probe-164", "purpose": "hook probe"}
+  ],
+  "remainder": [
+    {"what": "measure the window", "owner": "coordinator", "return_event": "2026-12-28"}
+  ]
+}
+```
+
+A machine that does not answer leaves its question open, which is a problem,
+not a pass. Cancelling a task is not a close and is not checked.
+
+### Repeated Workspace Cleanup
+
+The terminal workspace cleanup runs when a run ends and rightly keeps a clone
+whose commit no remote has. Publication usually comes later, so that clone used
+to stay for good (product task 1949). Every finished run now also repeats the
+same cleanup, at most once an hour per workspace
+(`.state/workspace-cleanup-retry.json`), for every closed task finished within
+the last 30 days whose recorded outcome is a retention that time can resolve:
+unpublished, dirty, a live process, a failed fetch or removal. It reads only
+`runner.json` files and uses the same safety predicates; `task_engine.py
+cleanup-retry TASK` runs it on demand for the tasks beside TASK.
 
 ## Actuality
 

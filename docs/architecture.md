@@ -137,7 +137,8 @@ which returns JSON and composes the modules that already own each decision —
 `tasks_index.py` for metadata, `task_contract.py` for the effective contract,
 `task_completion.py` for whether a completion may be accepted,
 `git_publication.py` for whether the Git work that completion would accept is
-saved and published, `task_phases.py`
+saved and published, `task_finish.py` for whether the work is finished in fact
+(delivered, released, preserved, cleaned up, remainder written), `task_phases.py`
 for phases, `write_admission.py` for Git write scopes, `task_runner.py` for
 supervision. A product layer, transport adapter or another installation talks to
 that surface instead of importing a helper that can be renamed underneath it.

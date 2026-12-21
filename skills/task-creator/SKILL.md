@@ -171,6 +171,12 @@ skills/task-creator/scripts/tasks_index.py reindex
 skills/task-creator/scripts/tasks_index.py check
 ```
 
+`set-status ... completed` first runs the task runner's finish check
+(`task_finish.py`) and refuses with exit 2 and the list of unfinished work —
+unpublished or uninstalled Git work, an inventoried temporary thing that still
+exists, a remainder entry without an owner — so no session closes a task that is
+only reviewed. `cancelled` is not a close and is not checked.
+
 For a finished runner, changing status to `completed` or `cancelled` also asks
 the existing task-runner cleanup owner to re-evaluate its one exact admitted Git
 workspace. A cleanup refusal is recorded and does not undo the metadata write;

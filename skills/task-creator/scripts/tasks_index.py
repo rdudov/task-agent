@@ -833,12 +833,7 @@ def _write_command(token: str, updates, announce, after_write=None) -> int:
 def _retry_completed_workspace_cleanup(task_dir: Path) -> None:
     """Retry the runner-owned cleanup when a finished task closes later."""
     try:
-        try:
-            from task_agent import task_workspace
-        except ImportError:
-            scripts = Path(__file__).resolve().parents[2] / "task-runner" / "scripts"
-            sys.path.insert(0, str(scripts))
-            import task_workspace  # type: ignore[no-redef]
+        task_workspace = _runner_module("task_workspace")
         task_workspace.record_completed_workspace_cleanup(
             task_dir,
             require_finished_run=True,
@@ -853,6 +848,38 @@ def _retry_completed_workspace_cleanup(task_dir: Path) -> None:
                 f"- {timestamp} Terminal workspace cleanup: retained "
                 f"(cleanup_error: {exc}).\n"
             )
+
+
+def _runner_module(name: str):
+    """Load one task-runner module: the source tree beside this file, else the package."""
+    scripts = Path(__file__).resolve().parents[2] / "task-runner" / "scripts"
+    if (scripts / f"{name}.py").is_file():
+        if str(scripts) not in sys.path:
+            sys.path.insert(0, str(scripts))
+        return __import__(name)
+    return __import__(f"task_agent.{name}", fromlist=[name])
+
+
+def _require_finished(token: str) -> None:
+    """Refuse `completed` while the finish check names unfinished work.
+
+    This command is the one way every entry point closes a task, so asking here
+    is what makes the rule hold for a launched child, a product session, a direct
+    session and a session on another machine alike. The check talks to remotes
+    and other machines, so it runs outside the index lock.
+    """
+    conn = connect()
+    try:
+        with exclusive(conn):
+            task_dir = resolve(conn, token)
+    finally:
+        conn.close()
+    task_finish = _runner_module("task_finish")
+    report = task_finish.finish_report(task_dir)
+    if not report["finished"]:
+        raise TaskIndexError(
+            f"{task_dir.name} is not closed: " + task_finish.refusal_text(report)
+        )
 
 
 def cmd_set_status(args: argparse.Namespace) -> int:
@@ -875,6 +902,8 @@ def cmd_set_status(args: argparse.Namespace) -> int:
             changes["status_detail"] = "null"
         return changes
 
+    if args.status == "completed":
+        _require_finished(args.slug)
     detail = f" ({args.detail})" if args.detail else ""
     return _write_command(
         args.slug,
