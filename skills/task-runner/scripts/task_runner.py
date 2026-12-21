@@ -683,6 +683,12 @@ RUNNER_SESSION_ENV = {
 
 CLAUDE_SANDBOX_DEPENDENCIES = ("bwrap", "socat")
 
+# The system binary, never a PATH lookup: a shadowing `sandbox-exec` would be the
+# boundary. Claude Code and Codex address Seatbelt through the same path.
+MACOS_SANDBOX_EXEC = "/usr/bin/sandbox-exec"
+# `_CS_DARWIN_USER_TEMP_DIR` from <unistd.h>; `os.confstr_names` does not name it.
+MACOS_USER_TEMP_DIR_CONFSTR = 65537
+
 # A sandboxed child reaches the network. Without it a live gate fails on the
 # sandbox rather than on the work, and the failure is indistinguishable from a
 # real outage: task 727 lost five gates to a child that could not resolve
@@ -703,15 +709,19 @@ CLAUDE_SANDBOX_NETWORK = {"allowedDomains": ["*"]}
 def claude_sandbox_capabilities() -> dict[str, object]:
     """Describe what a restricted Claude child can actually rely on here.
 
-    Claude's OS-level sandbox is Linux-specific and needs `bubblewrap` plus
-    `socat`. Reporting that as data keeps the platform question in one place
-    instead of scattering `sys.platform` checks through the launch path.
+    The restricted modes are built on Linux: they need `bubblewrap` plus
+    `socat`. macOS supplies exactly one of them, the outer write boundary of the
+    notebook reviewer, through Seatbelt. Reporting both as data keeps the
+    platform question in one place instead of scattering `sys.platform` checks
+    through the launch path.
     """
     missing = [name for name in CLAUDE_SANDBOX_DEPENDENCIES if shutil.which(name) is None]
     return {
         "platform": sys.platform,
         "native_sandbox": sys.platform.startswith("linux") and not missing,
         "missing_dependencies": missing,
+        "macos_write_boundary": sys.platform == "darwin"
+        and os.access(MACOS_SANDBOX_EXEC, os.X_OK),
         # Claude refuses its secure nested mode as root: dropping every
         # capability before a second user namespace leaves the bundled seccomp
         # helper unable to map that namespace. The documented weaker nested mode
@@ -755,8 +765,9 @@ def claude_access_arguments(
             permission_mode = "dontAsk"
             tool_arguments = ["--tools", read_only_tools]
         else:
-            # build_command wraps this form in an outer mount namespace. That
-            # namespace, not Claude's --add-dir mount, is the write boundary.
+            # build_command wraps this form in an outer OS write boundary: a
+            # mount namespace on Linux, a Seatbelt profile on macOS. That
+            # boundary, not Claude's --add-dir mount, decides what is writable.
             # Native writes and Bash are therefore safe and necessary for the
             # reviewer to maintain its own task artifacts and run tests.
             tool_arguments = ["--tools", f"{read_only_tools},Bash,Write,Edit"]
@@ -794,12 +805,15 @@ def claude_access_arguments(
 def require_claude_sandbox_dependencies(
     sandbox_mode: str,
     capabilities: dict[str, object] | None = None,
+    notebook: Path | None = None,
 ) -> None:
     """Fail before launch when a requested restricted sandbox cannot exist.
 
     Restricted modes fail closed. Downgrading a requested boundary to whatever
     the host happens to support would make task artifacts claim a confinement
-    that never applied.
+    that never applied. macOS can hold one form only -- the read-only reviewer
+    with a task notebook, whose boundary is the outer one -- so every other
+    restricted mode still refuses there.
     """
     if sandbox_mode == "danger-full-access":
         return
@@ -807,10 +821,19 @@ def require_claude_sandbox_dependencies(
     if capabilities.get("native_sandbox"):
         return
     missing = capabilities.get("missing_dependencies") or []
-    if not str(capabilities.get("platform", "")).startswith("linux"):
+    platform = str(capabilities.get("platform", ""))
+    if platform == "darwin" and sandbox_mode == "read-only" and notebook is not None:
+        if capabilities.get("macos_write_boundary"):
+            return
         raise RuntimeError(
-            "Claude restricted sandbox modes require Linux. On "
-            f"{capabilities.get('platform')} use --sandbox-mode danger-full-access "
+            f"The macOS review write boundary needs {MACOS_SANDBOX_EXEC}, which is "
+            "missing or not executable. Refusing to start a reviewer without it."
+        )
+    if not platform.startswith("linux"):
+        raise RuntimeError(
+            "Claude restricted sandbox modes require Linux; macOS confines only the "
+            f"read-only reviewer with a task notebook. On {platform} use "
+            "--sandbox-mode danger-full-access "
             "deliberately, or run the child through a Linux host or container."
         )
     raise RuntimeError(
@@ -1184,6 +1207,115 @@ def resolve_sandbox_mode(
     return None
 
 
+def claude_review_writable_paths(notebook: Path) -> list[Path]:
+    """What a notebook reviewer may write besides temporary space.
+
+    The review notebook, the task index, and the session storage Claude itself
+    owns. One list serves every platform's boundary so they cannot drift apart.
+    """
+    runtime = (
+        repo_root() / ".state",
+        Path.home() / ".claude",
+        Path.home() / ".claude.json",
+        Path.home() / ".cache",
+    )
+    return [notebook, *(path for path in runtime if path.exists())]
+
+
+def macos_review_profile(
+    notebook: Path, candidates: tuple[Path, ...] | list[Path] = ()
+) -> str:
+    """Seatbelt profile that is the notebook reviewer's write boundary on macOS.
+
+    Only file writes are restricted, so reading, Bash, the network and ssh work
+    as they do inside the Linux mount namespace. Writes are denied everywhere
+    and re-allowed for what that namespace rebinds writable, plus `/dev`.
+
+    macOS has no private `/tmp` to hand out, so the host's `/tmp` and the
+    per-user temporary directory are writable instead: Claude keeps its Bash
+    scratch in the first and `tempfile` uses the second. Because that space is
+    shared with the host, the review candidates are denied by name rather than
+    only by omission. Seatbelt applies the last matching rule, so rules run from
+    the shortest path to the longest and the most specific path decides: a
+    candidate inside temporary space or inside the notebook stays read-only,
+    and a notebook inside a candidate stays writable.
+    """
+    temporary = (Path("/tmp"), Path(os.confstr(MACOS_USER_TEMP_DIR_CONFSTR) or "/tmp"))
+    rules = [
+        ("deny", Path("/")),
+        ("allow", Path("/dev")),
+        *(("allow", path) for path in (*temporary, *claude_review_writable_paths(notebook))),
+        *(("deny", path) for path in candidates),
+    ]
+    resolved = sorted(
+        ((action, path.resolve()) for action, path in rules),
+        key=lambda rule: (len(rule[1].parts), rule[0] == "deny"),
+    )
+    return "(version 1)(allow default)" + "".join(
+        "({} file-write* ({} \"{}\"))".format(
+            action,
+            "literal" if path.is_file() else "subpath",
+            str(path).replace("\\", "\\\\").replace('"', '\\"'),
+        )
+        for action, path in resolved
+    )
+
+
+MACOS_BOUNDARY_PROBE = """\
+import json, os, sys
+outcome = {}
+for path in sys.argv[1:]:
+    try:
+        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        outcome[path] = "written"
+    except PermissionError:
+        outcome[path] = "denied"
+    except OSError as exc:
+        outcome[path] = f"error: {exc.strerror}"
+print(json.dumps(outcome))
+"""
+
+
+def probe_macos_write_boundary(
+    sandbox: list[str], writable: Path, read_only: list[Path]
+) -> dict[str, object]:
+    """Prove on this host that the boundary denies what it must, or refuse.
+
+    A profile is text until the kernel enforces it. `sandbox` is the prefix the
+    reviewer is about to be launched with; under it one file is created in the
+    notebook and one is attempted in every directory that has to stay
+    read-only. Anything but "written" for the first and "denied" for the rest
+    -- including a sandbox that would not apply, as when the launcher is itself
+    confined -- means the launch has no boundary and does not happen.
+    """
+    name = f".write-boundary-probe-{uuid.uuid4().hex}"
+    expected = {str(directory / name): "denied" for directory in read_only}
+    expected[str(writable / name)] = "written"
+    completed = subprocess.run(
+        [*sandbox, sys.executable, "-c", MACOS_BOUNDARY_PROBE, *expected],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    for path in expected:
+        Path(path).unlink(missing_ok=True)
+    try:
+        observed = json.loads(completed.stdout)
+    except json.JSONDecodeError:
+        observed = None
+    if completed.returncode != 0 or observed != expected:
+        raise RuntimeError(
+            "The macOS review write boundary did not hold, so no reviewer was "
+            f"started. Expected {expected}; observed "
+            f"{observed if observed is not None else completed.stderr.strip()}."
+        )
+    return {
+        "mechanism": "sandbox-exec",
+        "probe": {str(Path(path).parent): result for path, result in observed.items()},
+    }
+
+
 def build_command(
     runner: str,
     prompt: str,
@@ -1261,33 +1393,27 @@ def build_command(
         command.append(prompt)
         if resolved_sandbox_mode == "read-only" and notebook is not None:
             # Claude's own sandbox currently makes cwd and --add-dir writable
-            # even when its permission policy says otherwise. An outer mount
-            # namespace is the enforceable boundary: the host is read-only and
-            # only the review notebook, task index and runtime-owned Claude
-            # session storage are rebound writable.
-            writable_runtime = [
-                path
-                for path in (
-                    Path.home() / ".claude",
-                    Path.home() / ".claude.json",
-                    Path.home() / ".cache",
-                )
-                if path.exists()
-            ]
-            boundary = [
-                "bwrap",
-                "--ro-bind", "/", "/",
-                "--dev-bind", "/dev", "/dev",
-                "--proc", "/proc",
-                "--tmpfs", "/tmp",
-                "--bind", str(notebook), str(notebook),
-            ]
-            state = repo_root() / ".state"
-            if state.exists():
-                boundary.extend(["--bind", str(state), str(state)])
-            for path in writable_runtime:
-                boundary.extend(["--bind", str(path), str(path)])
-            boundary.extend(["--chdir", str(notebook), "--"])
+            # even when its permission policy says otherwise. An outer boundary
+            # the OS enforces is the real one: the host is read-only and only
+            # the review notebook, task index and runtime-owned Claude session
+            # storage stay writable. Both forms start the child in the notebook.
+            if claude_sandbox_capabilities()["platform"] == "darwin":
+                boundary = [
+                    MACOS_SANDBOX_EXEC,
+                    "-p", macos_review_profile(notebook, access_directories),
+                    "/bin/sh", "-c", 'cd "$1" && shift && exec "$@"', "sh", str(notebook),
+                ]
+            else:
+                boundary = [
+                    "bwrap",
+                    "--ro-bind", "/", "/",
+                    "--dev-bind", "/dev", "/dev",
+                    "--proc", "/proc",
+                    "--tmpfs", "/tmp",
+                ]
+                for path in claude_review_writable_paths(notebook):
+                    boundary.extend(["--bind", str(path), str(path)])
+                boundary.extend(["--chdir", str(notebook), "--"])
             command = [*boundary, *command]
         return command
 
@@ -3319,11 +3445,20 @@ def cmd_run_child(args: argparse.Namespace) -> None:
             command_access_directories(access_directories, access_grant),
             application_launch.get("standard_session", {}).get("command_arguments", []),
         )
+        write_boundary = None
         if args.runner == "claude" and args.workflow == "standard":
-            require_claude_sandbox_dependencies(resolved_sandbox_mode or "workspace-write")
+            require_claude_sandbox_dependencies(
+                resolved_sandbox_mode or "workspace-write", notebook=task_dir
+            )
             require_safe_claude_project_settings(
                 root, resolved_sandbox_mode or "workspace-write"
             )
+            if command[0] == MACOS_SANDBOX_EXEC:
+                # Probe the prefix of the command that is about to run, not a
+                # rebuilt profile, so what was proven is what gets launched.
+                write_boundary = probe_macos_write_boundary(
+                    command[:3], task_dir, [Path.home(), root, *access_directories]
+                )
         write_targets = (
             access_directories
             if access_grant.get("grants_write") and access_directories
@@ -3345,6 +3480,7 @@ def cmd_run_child(args: argparse.Namespace) -> None:
             "command": redact_sensitive_arguments(command),
             "application": application_launch,
             "access_grant": access_grant,
+            **({"write_boundary": write_boundary} if write_boundary else {}),
             **(
                 {"pid_namespace": pid_namespace_identity()}
                 if not read_json(runner_meta_path(task_dir)).get("pid_namespace")
@@ -3360,6 +3496,19 @@ def cmd_run_child(args: argparse.Namespace) -> None:
             "watcher_started_at": utc_now(),
         },
     )
+
+    if write_boundary:
+        append_trace(
+            task_dir,
+            "Reviewer write boundary verified before launch: macOS sandbox-exec; a "
+            "probe wrote the task notebook and was denied in "
+            + ", ".join(
+                directory
+                for directory, result in write_boundary["probe"].items()
+                if result == "denied"
+            )
+            + ".",
+        )
 
     # A `standard` run publishes no lifecycle events, so the phase it enters is
     # recorded here. A `dev-pipeline` run's phases come from the events its

@@ -241,6 +241,31 @@ class ClaudeSandboxPreflightTests(unittest.TestCase):
             )
         self.assertIn("Linux", str(caught.exception))
 
+    def test_macos_reviewer_with_a_notebook_passes_on_seatbelt(self) -> None:
+        task_runner.require_claude_sandbox_dependencies(
+            "read-only",
+            {"native_sandbox": False, "platform": "darwin", "macos_write_boundary": True},
+            notebook=Path("/tasks/001-review"),
+        )
+
+    def test_macos_reviewer_fails_closed_without_sandbox_exec(self) -> None:
+        with self.assertRaises(RuntimeError) as caught:
+            task_runner.require_claude_sandbox_dependencies(
+                "read-only",
+                {"native_sandbox": False, "platform": "darwin", "macos_write_boundary": False},
+                notebook=Path("/tasks/001-review"),
+            )
+        self.assertIn("sandbox-exec", str(caught.exception))
+
+    def test_macos_still_refuses_workspace_write(self) -> None:
+        with self.assertRaises(RuntimeError) as caught:
+            task_runner.require_claude_sandbox_dependencies(
+                "workspace-write",
+                {"native_sandbox": False, "platform": "darwin", "macos_write_boundary": True},
+                notebook=Path("/tasks/001-review"),
+            )
+        self.assertIn("Linux", str(caught.exception))
+
 
 class ClaudeProjectSettingsTests(unittest.TestCase):
     def _write_settings(self, root: Path, payload) -> None:

@@ -526,11 +526,19 @@ Before reporting success, check that the artifact is complete against its source
 For read-only reviews, the subject stays outside every writable root while the
 reviewer's own task directory and `.state/` remain writable. Codex implements
 this as a scoped workspace-write sandbox rooted at the notebook; Claude uses
-an outer bubblewrap mount namespace as the sole filesystem boundary: Claude's
+an outer OS boundary as the sole filesystem boundary: Claude's
 nested sandbox is disabled, its Read/Grep/Glob/Web/Bash/Write/Edit tools run with
 non-interactive permission bypass, the host tree is read-only, and only the
-notebook, task index, `/tmp`, and Claude-owned runtime storage are rebound
-writable. Network and host-process visibility are unchanged. Tests that write
+notebook, task index, `/tmp`, and Claude-owned runtime storage stay
+writable. On Linux that boundary is a bubblewrap mount namespace with a private
+`/tmp`. On macOS it is a `sandbox-exec` (Seatbelt) profile that denies file
+writes outside the same set; the host's `/tmp` and per-user temporary directory
+are writable there, every candidate is denied by name, and the launch is refused
+unless a probe under that exact profile is denied in the home directory, the
+checkout, and each candidate while it can write the notebook. The passed probe
+is recorded as `write_boundary` in `.runner/runner.json`. Only this reviewer
+form exists on macOS; other restricted Claude modes still refuse there.
+Network and host-process visibility are unchanged. Tests that write
 runtime state must redirect it to the notebook or `/tmp`; live host state stays
 read-only. The admitted-review prompt explicitly names the reviewer role,
 subject, author, target repository, and required single-line verdict. The saved

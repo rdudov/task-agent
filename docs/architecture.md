@@ -115,7 +115,9 @@ surface still expresses an explicit `--sandbox-mode` for advanced and
 dev-pipeline operation, because Codex and Claude express confinement
 differently. Restricted Claude modes need a Linux host with `bubblewrap` and
 `socat` and fail closed without them rather than downgrading — a run that claims
-a boundary it never had is worse than a run that refuses to start.
+a boundary it never had is worse than a run that refuses to start. macOS holds
+only the read-only reviewer form, through a `sandbox-exec` write boundary that
+must pass a live probe before the reviewer is started.
 
 The one absolute path the runner needs is the workspace root that full access reaches. It defaults to the parent of this checkout and is overridden with `TASK_AGENT_WORKSPACE_ROOT`.
 
