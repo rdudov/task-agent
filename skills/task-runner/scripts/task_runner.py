@@ -333,6 +333,7 @@ def build_child_prompt(
     task_dir: Path,
     *,
     repository: Path | list[Path] | None = None,
+    repository_grants_write: bool = True,
     review_subject: str | None = None,
     review_subject_author: str | None = None,
     require_review_verdict: bool = False,
@@ -566,8 +567,12 @@ Role: independent reviewer.
   review task's own artifacts.
 """
     elif repository is not None:
-        role = f"""
-Configured target repository: `{repository_text}`.
+        role = f"\nConfigured target repository: `{repository_text}`.\n"
+        # Only a launch that grants write owes a result in the repository. A
+        # read-only launch names its repositories as sources, so a write probe
+        # there can only fail and stop a child that had nothing to write.
+        if repository_grants_write:
+            role += f"""\
 - Before any long work, prove from your own process that the result can land.
   Create and delete a probe file in `{task_dir}`, in the working tree of each
   target repository, and in the directories that `git rev-parse
@@ -2508,6 +2513,7 @@ def cmd_start(args: argparse.Namespace) -> None:
         prompt = build_child_prompt(
             task_dir,
             repository=repository,
+            repository_grants_write=bool(access_grant.get("grants_write")),
             review_subject=review_subject,
             review_subject_author=review_author,
             require_review_verdict=bool(getattr(args, "require_review_verdict", False)),

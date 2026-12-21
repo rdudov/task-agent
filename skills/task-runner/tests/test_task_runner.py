@@ -1065,7 +1065,13 @@ class DryRunLeavesTheTaskAloneTests(unittest.TestCase):
         }
 
     def _args(
-        self, task_dir: Path, *, dry_run: bool, application: str | None = None
+        self,
+        task_dir: Path,
+        *,
+        dry_run: bool,
+        application: str | None = None,
+        sandbox_mode: str | None = None,
+        repo: list[str] | None = None,
     ) -> argparse.Namespace:
         return argparse.Namespace(
             task_dir=str(task_dir),
@@ -1073,8 +1079,8 @@ class DryRunLeavesTheTaskAloneTests(unittest.TestCase):
             workflow="standard",
             model=None,
             reviewer_runner=None,
-            sandbox_mode=None,
-            repo=None,
+            sandbox_mode=sandbox_mode,
+            repo=repo,
             dry_run=dry_run,
             foreground=False,
             application=application,
@@ -1082,19 +1088,43 @@ class DryRunLeavesTheTaskAloneTests(unittest.TestCase):
             memory_limit=None,
         )
 
-    def _start(
-        self, task_dir: Path, *, dry_run: bool, application: str | None = None
-    ) -> str:
+    def _start(self, task_dir: Path, *, dry_run: bool, **launch: object) -> str:
         stdout = io.StringIO()
         with mock.patch.object(
             task_runner.review_admission, "reviewer_available", return_value=True
         ), mock.patch.object(
             task_runner.subprocess, "Popen", _StartedWatcher
         ), contextlib.redirect_stdout(stdout):
-            task_runner.cmd_start(
-                self._args(task_dir, dry_run=dry_run, application=application)
-            )
+            task_runner.cmd_start(self._args(task_dir, dry_run=dry_run, **launch))
         return stdout.getvalue()
+
+    def test_only_a_launch_that_grants_write_is_told_to_probe_its_repository(
+        self,
+    ) -> None:
+        # A read-only launch names its repositories as sources. Telling that
+        # child to prove it can write them stopped a real audit at its first
+        # step, on the one error the launch itself guaranteed.
+        with tempfile.TemporaryDirectory() as raw:
+            task_dir = self._task(Path(raw))
+            source = Path(raw) / "source"
+            source.mkdir()
+            prompts = {
+                mode: json.loads(
+                    self._start(
+                        task_dir, dry_run=True, sandbox_mode=mode, repo=[str(source)]
+                    )
+                )["command"][-1]
+                for mode in ("read-only", "workspace-write")
+            }
+
+        for prompt in prompts.values():
+            self.assertIn(f"Configured target repository: `{source.resolve()}`.", prompt)
+        self.assertIn(
+            "prove from your own process that the result can land",
+            prompts["workspace-write"],
+        )
+        self.assertNotIn("prove from your own process", prompts["read-only"])
+        self.assertNotIn("register your own Git worktree", prompts["read-only"])
 
     def test_a_dry_run_changes_no_byte_of_an_existing_task(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

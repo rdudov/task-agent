@@ -281,7 +281,9 @@ Codex and Claude receive each as an additional root; Cursor Agent receives it as
 an additional root while retaining task-agent as its primary workspace. Write
 modes verify the target with an exclusive random-file create/delete probe
 against both worktree and Git metadata before spawn, and the author repeats
-that proof from inside its own process before long work. The resolved author
+that proof from inside its own process before long work. A read-only launch
+names its `--repo` targets as sources: nothing is probed and its prompt asks for
+no write proof, since a probe there could only fail. The resolved author
 profile is recorded in the existing admission ledger, so the reviewer cannot
 be pointed at a different result.
 
