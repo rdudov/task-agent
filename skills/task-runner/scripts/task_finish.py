@@ -112,7 +112,9 @@ def _read_json(path: Path) -> tuple[dict[str, Any], str | None]:
         value = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         return {}, f"{path} cannot be read: {exc}"
-    if not isinstance(value, dict) or value.get("schema_version") != 1:
+    # A record without `schema_version` is read as version 1: refusing a close
+    # over a missing version line would stop ordinary work for a formality.
+    if not isinstance(value, dict) or value.get("schema_version", 1) != 1:
         return {}, f"{path} is not a version 1 record"
     return value, None
 

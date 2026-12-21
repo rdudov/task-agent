@@ -196,6 +196,18 @@ class TemporaryInventoryTests(Workspace):
         self.assertTrue(report["finished"], report)
         self.assertEqual(len(report["waits"]), 2)
 
+    def test_a_record_without_a_version_line_is_read_as_version_one(self) -> None:
+        scratch = self.root / "scratch"
+        scratch.mkdir()
+        (self.task / "finish.json").write_text(
+            json.dumps({"temporary": [{"path": str(scratch)}]}), encoding="utf-8"
+        )
+
+        report = task_finish.finish_report(self.task)
+
+        self.assertEqual(len(report["problems"]), 1)
+        self.assertIn("is still there", report["problems"][0])
+
     def test_a_remainder_without_an_owner_is_a_problem(self) -> None:
         self.finish_record(remainder=[{"what": "something", "return_event": "later"}])
 
