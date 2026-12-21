@@ -407,6 +407,17 @@ class ChildPromptContractTests(unittest.TestCase):
             self.assertNotIn("PosixPath", prompt)
             self.assertNotIn("[PosixPath", prompt)
         self.assertNotIn("Configured target repository", repository_less_prompt)
+        # Only a child that owes a result in a repository is told to prove, from
+        # its own process, that it can write and commit it, and to keep that
+        # work in a copy of its own.
+        for prompt in (author_prompt, multi_repo_prompt):
+            self.assertIn("prove from your own process that the result can land", prompt)
+            self.assertIn("git rev-parse\n  --absolute-git-dir", prompt)
+            self.assertIn("--git-common-dir", prompt)
+            self.assertIn(f"register your own Git worktree of it below\n  `{task_dir.resolve()}`", prompt)
+        for prompt in (reviewer_prompt, repository_less_prompt):
+            self.assertNotIn("prove from your own process", prompt)
+            self.assertNotIn("register your own Git worktree", prompt)
 
     def test_review_prompt_identity_reads_author_from_admitted_pair(self) -> None:
         task_dir = Path("/tmp/009-subject")

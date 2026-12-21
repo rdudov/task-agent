@@ -101,8 +101,9 @@ Both ways this wiring breaks are silent — Claude Code ignores a non-`.md` impo
 The child runner follows the parent CLI agent: a Codex session delegates to a Codex child, a Claude session to a Claude child. That decision lives in `task_runner.py` rather than in prompt text, so a caller that never reads a skill gets the same behavior. Explicit `--runner` always wins, and every run records which rule decided.
 
 Access is owned by the execution role on the normal standard path: `author`
-maps a verified write profile—including the worktree's derived Git and common
-directories needed to commit—to the selected runner, while `review` maps a
+maps full access with a verified write profile—including the worktree's derived
+Git and common directories needed to commit—to the selected runner, while
+`review` maps a
 composite profile to the exact target set preserved by the bound author
 admission: candidate code read-only, task notebook writable, Bash/network live
 checks available. A repository-less author binds an empty candidate set rather
@@ -117,7 +118,13 @@ differently. Restricted Claude modes need a Linux host with `bubblewrap` and
 `socat` and fail closed without them rather than downgrading — a run that claims
 a boundary it never had is worse than a run that refuses to start.
 
-The one absolute path the runner needs is the workspace root that full access reaches. It defaults to the parent of this checkout and is overridden with `TASK_AGENT_WORKSPACE_ROOT`.
+An author is trusted with the whole machine rather than confined: a sandbox
+around it stops the commit, the render, or the install that finishes the work
+far more often than it stops harm, so other work is protected by the
+single-writer admission instead. A writing child of either runner starts in
+this repository, because that directory decides which project rules it loads.
+
+The one absolute path the runner needs is the workspace root a full-access child is pointed at. It defaults to the parent of this checkout and is overridden with `TASK_AGENT_WORKSPACE_ROOT`.
 
 ## The Public Task Engine
 

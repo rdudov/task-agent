@@ -128,9 +128,10 @@ The same rules reach Codex, Cursor, and Claude Code without being copied. `AGENT
 
 The child runner follows the parent CLI agent, so a Codex session delegates to Codex and a Claude session to Claude. Pass `--runner codex|claude|agent` to decide explicitly, or set `TASK_AGENT_CHILD_RUNNER`. All three drive both workflows: under `dev-pipeline` the `agent` runner becomes the core's `cursor` owner runtime. Every run records which rule decided.
 
-The normal standard commands own their access profiles: `author` grants verified
-`workspace-write` to the exact repeated Git-worktree `--repo` set and derives
-each worktree's Git directory/common directory so the author can commit, while
+The normal standard commands own their access profiles: `author` runs with full
+disk and network access and no approval prompts, names its result through the
+exact repeated Git-worktree `--repo` set, and verifies that each worktree and its
+Git directory/common directory are writable before the child starts, while
 `review TASK` keeps that candidate set read-only, the task notebook writable,
 and Bash/network available for live checks. The exact candidate set comes from
 the bound author admission; a repository-less author produces an empty candidate
@@ -141,8 +142,9 @@ older admission without a role-owned access profile must be relaunched through
 the current runner because review will not guess targets from historical runner
 metadata. The generic `start` command retains explicit
 `--sandbox-mode` (`read-only`, `workspace-write`, `danger-full-access`) for
-advanced and dev-pipeline paths. `TASK_AGENT_WORKSPACE_ROOT` sets how far full
-access reaches; it defaults to the parent of this checkout.
+deliberately confined, advanced and dev-pipeline paths.
+`TASK_AGENT_WORKSPACE_ROOT` names the workspace a full-access child is pointed
+at; it defaults to the parent of this checkout.
 
 For the standard author role, repeatable `--repo /path/to/target-repo` makes each named repository
 an additional workspace/access root for Codex, Claude, or Cursor Agent while

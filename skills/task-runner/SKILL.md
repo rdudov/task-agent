@@ -95,10 +95,21 @@ The resolved runner and the rule that produced it are recorded as `runner` and `
 
 ## Access Modes
 
-The normal standard path is role-based. `author` owns `workspace-write` and
-requires the exact Git worktree set; it derives and probes each worktree's Git
-directory and common directory too, because an author that cannot commit its
-own tested work does not have a working write profile. `review` owns the
+The normal standard path is role-based. `author` owns `danger-full-access`:
+full disk and network access with no approval prompts. A narrower sandbox
+keeps stopping an author one step before the result — a read-only `.git` in a
+copy inside the task directory, a browser that cannot render, a dependency that
+cannot be installed — and a child that cannot be asked to approve anything has
+no way past it. The role still requires the exact Git worktree set and derives and
+probes each worktree's Git directory and common directory before spawn, because
+an author that cannot commit its own tested work does not have a working write
+profile. Other work is protected by the single-writer admission, not by a
+sandbox. The generated prompt adds two things only the child can do: before
+long work it proves from its own process that it can write the task directory,
+each worktree, and the Git directories, and it works in a copy that belongs to
+the task — the target itself when that is the task's own worktree or clone,
+otherwise a Git worktree it registers below the task directory, which the
+terminal cleanup owner already removes. `review` owns the
 composite review profile: the bound candidate set is read-only, the task
 notebook remains writable for findings/evidence/verdicts, and Bash plus network
 remain available for live checks. Callers do not select a sandbox or repeat the
@@ -154,8 +165,8 @@ Access level is expressed once, through `--sandbox-mode`, and mapped per runner:
 
 | `--sandbox-mode` | Codex child | Claude child |
 | --- | --- | --- |
-| `workspace-write` (standard default) | `--sandbox workspace-write`, cwd repo root, `sandbox_workspace_write.network_access=true` | `acceptEdits`, native sandbox writable only in cwd/temp, `sandbox.network.allowedDomains=["*"]` |
-| `danger-full-access` | `--sandbox danger-full-access`, cwd workspace root | permission bypass plus `--add-dir <workspace root>` |
+| `workspace-write` (`start` default) | `--sandbox workspace-write`, cwd repo root, `sandbox_workspace_write.network_access=true` | `acceptEdits`, native sandbox writable only in cwd/temp, `sandbox.network.allowedDomains=["*"]` |
+| `danger-full-access` (`author`) | `--sandbox danger-full-access`, cwd repo root | permission bypass plus `--add-dir <workspace root>` |
 | `read-only` | task directory writable through a scoped `workspace-write` with `sandbox_workspace_write.network_access=true` and no `exclude_slash_tmp`; subject remains outside writable roots | `Read`, `Grep`, `Glob`, and sandboxed Bash inside an outer read-only mount namespace; only the task directory, `.state/`, and Claude runtime storage are writable |
 
 **Network and temporary space are grants, not privileges.** Every sandboxed
@@ -180,10 +191,13 @@ cannot carry the Codex grant: `network_access` is a workspace-write setting and
 has no read-only equivalent. Every role launch supplies a notebook, so this
 affects only a bare `start --sandbox-mode read-only` used for lookup.
 
-The workspace root is the directory a full-access child may reach. It defaults to the parent of this checkout and is overridden with `TASK_AGENT_WORKSPACE_ROOT`. Nothing else in the runner hardcodes an absolute path.
+The workspace root is the directory a full-access child is pointed at: Claude receives it as an added directory and the prompt names it for sibling projects. It defaults to the parent of this checkout and is overridden with `TASK_AGENT_WORKSPACE_ROOT`. Nothing else in the runner hardcodes an absolute path.
 
-Workspace-write and full-access Claude children keep the repository as their
-working directory. Read-only reviews instead use their task notebook as cwd;
+Workspace-write and full-access children of both runners keep the repository as
+their working directory. That directory decides which rules load: a full-access
+Codex child once started in the workspace root above the repository and ran
+with no `AGENTS.md` at all. Full access has no sandbox for a directory to
+bound, so nothing is lost by starting it here. Read-only reviews instead use their task notebook as cwd;
 Claude discovers applicable `CLAUDE.md`/`AGENTS.md` files from that nested path,
 while the prompt carries the reviewer role and subject explicitly.
 
@@ -208,8 +222,10 @@ Restricted runs load only the project settings source, so `CLAUDE.md`, rules, an
 
 ## Commands
 
-Run a standard author. The role owns its write profile; the caller names only
-the exact candidate repository set and may let the parent runner be detected:
+Run a standard author. The role owns its write profile — full access, with the
+exact repository set verified writable — and the caller names only that set and
+may let the parent runner be detected. Use `start --sandbox-mode` instead only
+when a child must be deliberately confined:
 
 ```bash
 .venv/bin/python skills/task-runner/scripts/task_runner.py author \
@@ -224,10 +240,11 @@ Select a standard Codex author explicitly when needed:
 ```
 
 For one candidate spanning repositories, repeat `--repo /path/to/target-repo`. Standard
-Codex and Claude receive a narrow additional root; Cursor Agent receives it as
+Codex and Claude receive each as an additional root; Cursor Agent receives it as
 an additional root while retaining task-agent as its primary workspace. Write
 modes verify the target with an exclusive random-file create/delete probe
-against both worktree and Git metadata before spawn. The resolved author
+against both worktree and Git metadata before spawn, and the author repeats
+that proof from inside its own process before long work. The resolved author
 profile is recorded in the existing admission ledger, so the reviewer cannot
 be pointed at a different result.
 

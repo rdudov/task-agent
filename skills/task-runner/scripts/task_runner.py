@@ -566,7 +566,19 @@ Role: independent reviewer.
   review task's own artifacts.
 """
     elif repository is not None:
-        role = f"\nConfigured target repository: `{repository_text}`.\n"
+        role = f"""
+Configured target repository: `{repository_text}`.
+- Before any long work, prove from your own process that the result can land.
+  Create and delete a probe file in `{task_dir}`, in the working tree of each
+  target repository, and in the directories that `git rev-parse
+  --absolute-git-dir` and `git rev-parse --git-common-dir` name for it. If a
+  probe fails, stop at once and record `blocked` with the exact path and error;
+  do not start work whose result you cannot write or commit.
+- Work in a working copy that belongs to this task. A target that is this
+  task's own worktree or clone is that copy. A target that running services or
+  other work also use is not: register your own Git worktree of it below
+  `{task_dir}`, do the work there, and commit and push from it.
+"""
     return f"""You are the child execution agent for task directory: {task_dir}
 {role}
 {DATA_RETENTION_AUTHORITY}
@@ -660,8 +672,13 @@ def review_prompt_identity(
 
 
 def codex_workdir(sandbox_mode: str | None, notebook: Path | None = None) -> Path:
-    if sandbox_mode == 'danger-full-access':
-        return workspace_root()
+    """The directory a Codex child starts in, which decides the rules it loads.
+
+    Codex reads `AGENTS.md` from its working directory, so every child that may
+    write starts in this repository. Full access is no exception: it has no
+    sandbox for the directory to bound, and a child started in the workspace
+    root above the repository runs without the project rules at all.
+    """
     if sandbox_mode == "read-only" and notebook is not None:
         return notebook
     return repo_root()
@@ -754,7 +771,7 @@ def claude_access_arguments(
         # swallows the trailing prompt argument.
         return [
             "--add-dir",
-            str(codex_workdir(sandbox_mode)),
+            str(workspace_root()),
             *granted,
             "--dangerously-skip-permissions",
         ]
@@ -2759,7 +2776,16 @@ def cmd_review(args: argparse.Namespace) -> None:
 
 
 def cmd_author(args: argparse.Namespace) -> None:
-    """Run the standard author with its fixed, verified write profile."""
+    """Run the standard author with its fixed, verified write profile.
+
+    An author is given the whole machine: full disk and network access with no
+    approval prompts. A narrower sandbox keeps stopping an author one step
+    before the result, and an unattended child has nobody to ask for more. What
+    the role still fixes is the result: exact Git worktrees, verified writable
+    together with their Git directories before the child is spawned.
+    `start --sandbox-mode` remains the way to launch a deliberately confined
+    child.
+    """
     if not getattr(args, "repo", None):
         raise SystemExit(
             "The author role requires at least one exact --repo target; refusing "
@@ -2767,7 +2793,7 @@ def cmd_author(args: argparse.Namespace) -> None:
         )
     args.workflow = "standard"
     args.require_review_verdict = False
-    args.sandbox_mode = "workspace-write"
+    args.sandbox_mode = "danger-full-access"
     args.require_git_worktree = True
     args.operation = "start"
     cmd_start(args)

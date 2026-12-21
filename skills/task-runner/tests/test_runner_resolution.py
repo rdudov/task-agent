@@ -148,15 +148,18 @@ class WorkspaceRootTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {task_runner.WORKSPACE_ROOT_ENV: tmp}, clear=True):
                 self.assertEqual(task_runner.workspace_root(), Path(tmp).resolve())
 
-    def test_full_access_workdir_follows_the_workspace_root(self) -> None:
+    def test_a_writing_codex_child_starts_where_the_project_rules_load(self) -> None:
+        # Codex reads AGENTS.md from its working directory. A full-access child
+        # started in the workspace root above the repository ran with no project
+        # rules, so full access keeps the repository like workspace-write does.
         with tempfile.TemporaryDirectory() as tmp:
             with mock.patch.dict(os.environ, {task_runner.WORKSPACE_ROOT_ENV: tmp}, clear=True):
-                self.assertEqual(
-                    task_runner.codex_workdir("danger-full-access"), Path(tmp).resolve()
+                for mode in ("danger-full-access", "workspace-write"):
+                    self.assertEqual(task_runner.codex_workdir(mode), task_runner.repo_root())
+                command = task_runner.build_command(
+                    "codex", "prompt", task_runner.repo_root(), None, "danger-full-access"
                 )
-                self.assertEqual(
-                    task_runner.codex_workdir("workspace-write"), task_runner.repo_root()
-                )
+        self.assertEqual(command[command.index("-C") + 1], str(task_runner.repo_root()))
 
 
 class ClaudeAccessTests(unittest.TestCase):

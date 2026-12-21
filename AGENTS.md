@@ -97,13 +97,19 @@ Files the user explicitly requested are a separate, user-facing class of output.
 - Use `skills/task-creator/` to create task artifacts.
 - Use `skills/task-runner/` to delegate substantial work to child agents or run a task through the dev-pipeline workflow. The child runner follows the parent CLI agent unless a caller selects one explicitly, so a Codex parent delegates to a Codex child and a Claude parent to a Claude child. That resolution belongs to the task runner, not to prompt text, so callers that never read a skill get the same behavior. Every run records the resolved runner and the rule that resolved it. A launched run is supervised by kernel process identity so a recycled pid is never mistaken for the child.
 - The normal standard path is role-owned: `task_runner.py author TASK --repo R`
-  fixes a verified write profile, and `task_runner.py review TASK` fixes a
+  fixes a verified write profile with full disk and network access and no
+  approval prompts, and `task_runner.py review TASK` fixes a
   composite reviewer profile: read-only over the exact candidate set bound by
   that author, writable in the task notebook for evidence and verdicts, with
   Bash and network available for live checks. The author
   profile derives and verifies each exact Git worktree's Git directory and
   common directory, so committing the work is part of the grant without asking
-  the caller to assemble metadata paths. The caller
+  the caller to assemble metadata paths. An author is not confined by a
+  sandbox; what protects other work is the single-writer admission below, and
+  `start --sandbox-mode` remains for a deliberately confined child. The author
+  itself proves from its own process, before long work, that it can write the
+  task directory, each worktree, and its Git directories, and works in a copy
+  that belongs to the task. The caller
   selects neither sandbox nor reviewer targets. Missing, invalid, duplicate, or
   unwritable worktree/Git-metadata targets and review bindings that claim writes
   without an exact target fail before child spawn. An explicit repository-less

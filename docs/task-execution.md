@@ -99,7 +99,8 @@ alive is its entire purpose.
 
 Repeatable `--repo <path>` is runner-neutral and names one exact candidate set.
 The normal standard author is launched with `task_runner.py author`: the role
-fixes `workspace-write`, requires every resolved value to be an exact Git
+fixes `danger-full-access` (full disk and network access, no approval prompts),
+requires every resolved value to be an exact Git
 worktree root, derives its Git directory and common directory, turns that full
 write set into an explicit
 Codex/Claude access root or additive Cursor Agent workspace root, performs an

@@ -1721,7 +1721,9 @@ class ReviewCommandTests(unittest.TestCase):
             task_runner.cmd_author(args)
         start.assert_called_once_with(args)
         self.assertEqual(args.workflow, "standard")
-        self.assertEqual(args.sandbox_mode, "workspace-write")
+        # An author is not confined: the role fixes the result it must be able
+        # to write, not a sandbox around the work.
+        self.assertEqual(args.sandbox_mode, "danger-full-access")
         self.assertTrue(args.require_git_worktree)
         self.assertFalse(args.require_review_verdict)
 
