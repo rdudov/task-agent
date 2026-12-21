@@ -308,6 +308,8 @@ class CloseCommandTests(Workspace):
         self.assertIn("is not closed", refused.stderr)
         self.assertIn(str(scratch), refused.stderr)
 
+        self.assertIn("Finish check refused", (self.task / "trace.md").read_text())
+
         scratch.rmdir()
         accepted = self.set_status("completed")
         self.assertEqual(accepted.returncode, 0, accepted.stderr)

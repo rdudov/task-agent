@@ -877,9 +877,14 @@ def _require_finished(token: str) -> None:
     task_finish = _runner_module("task_finish")
     report = task_finish.finish_report(task_dir)
     if not report["finished"]:
-        raise TaskIndexError(
-            f"{task_dir.name} is not closed: " + task_finish.refusal_text(report)
-        )
+        text = task_finish.refusal_text(report)
+        # The refused close stays in the task's own trace, not only on stderr.
+        with (task_dir / "trace.md").open("a", encoding="utf-8") as trace:
+            trace.write(
+                f"- {_dt.datetime.now(_dt.timezone.utc).isoformat()} Finish check refused "
+                f"`set-status completed`: {' '.join(text.split())[:600]}\n"
+            )
+        raise TaskIndexError(f"{task_dir.name} is not closed: " + text)
 
 
 def cmd_set_status(args: argparse.Namespace) -> int:
