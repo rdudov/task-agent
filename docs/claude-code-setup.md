@@ -113,6 +113,8 @@ Launching Claude as a *child* agent is a separate mechanism, documented in
   because those are the owner runtimes the dev-pipeline core drives.
 - Access level is expressed once through `--sandbox-mode` and mapped per runner.
   The Claude mapping needs a Linux host with `bubblewrap` and `socat` for its
-  restricted modes and fails closed without them.
+  restricted modes and fails closed without them. The one exception is the
+  read-only reviewer that `review` launches: on macOS it is confined by a
+  `sandbox-exec` write boundary that is probed before every launch.
 - A Claude child always keeps the repository as its working directory, so
   `CLAUDE.md` and everything it imports load automatically.

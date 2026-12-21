@@ -16,6 +16,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 RUNNER = REPO_ROOT / "skills" / "task-runner" / "scripts" / "task_runner.py"
+SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 
 
 def shadow_path_without(shadow: Path, *names: str) -> str:
@@ -105,6 +106,58 @@ class ClaudePreflightLifecycleTests(unittest.TestCase):
         meta = self._runner_meta()
         self.assertEqual(meta.get("outcome"), "failed_to_launch")
         self.assertIn("bwrap", meta.get("launch_error", "") + status.get("current_step", ""))
+
+    @unittest.skipUnless(
+        sys.platform == "darwin"
+        and subprocess.run(
+            [SANDBOX_EXEC, "-p", "(version 1)(allow default)", "/usr/bin/true"],
+            capture_output=True,
+            check=False,
+        ).returncode
+        == 0,
+        "needs macOS outside any sandbox",
+    )
+    def test_macos_boundary_that_cannot_apply_ends_in_terminal_failed(self) -> None:
+        # Seatbelt does not nest, so a launcher that is itself confined cannot
+        # give its reviewer a boundary. Running the real entrypoint that way is
+        # the one honest means of making the boundary unavailable on a host
+        # where it normally works.
+        shadow = Path(tempfile.mkdtemp(prefix="task-agent-shadow-"))
+        self.addCleanup(shutil.rmtree, shadow, ignore_errors=True)
+        reviewer_stub = shadow / "codex"
+        reviewer_stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        reviewer_stub.chmod(0o755)
+        env = dict(os.environ)
+        env["PATH"] = f"{shadow}{os.pathsep}{env.get('PATH', '')}"
+        completed = subprocess.run(
+            [
+                SANDBOX_EXEC,
+                "-p",
+                "(version 1)(allow default)",
+                sys.executable,
+                str(RUNNER),
+                "start",
+                str(self.created),
+                "--runner",
+                "claude",
+                "--sandbox-mode",
+                "read-only",
+            ],
+            cwd=REPO_ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertNotIn("Traceback", completed.stderr)
+        self.assertEqual(self._status().get("state"), "failed")
+        meta = self._runner_meta()
+        self.assertEqual(meta.get("outcome"), "failed_to_launch")
+        self.assertIn("write boundary did not hold", meta.get("launch_error", ""))
+        self.assertNotIn("write_boundary", meta)
+        self.assertNotIn("pid", meta)
 
     def test_unparsable_startup_output_does_not_leave_running(self) -> None:
         # The watcher is replaced by a stand-in that prints noise instead of a

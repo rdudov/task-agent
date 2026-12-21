@@ -167,11 +167,11 @@ Access level is expressed once, through `--sandbox-mode`, and mapped per runner:
 | --- | --- | --- |
 | `workspace-write` (`start` default) | `--sandbox workspace-write`, cwd repo root, `sandbox_workspace_write.network_access=true` | `acceptEdits`, native sandbox writable only in cwd/temp, `sandbox.network.allowedDomains=["*"]` |
 | `danger-full-access` (`author`) | `--sandbox danger-full-access`, cwd repo root | permission bypass plus `--add-dir <workspace root>` |
-| `read-only` | task directory writable through a scoped `workspace-write` with `sandbox_workspace_write.network_access=true` and no `exclude_slash_tmp`; subject remains outside writable roots | `Read`, `Grep`, `Glob`, and sandboxed Bash inside an outer read-only mount namespace; only the task directory, `.state/`, and Claude runtime storage are writable |
+| `read-only` | task directory writable through a scoped `workspace-write` with `sandbox_workspace_write.network_access=true` and no `exclude_slash_tmp`; subject remains outside writable roots | `Read`, `Grep`, `Glob`, Bash and the native write tools inside an outer OS write boundary — a read-only mount namespace on Linux, a Seatbelt profile on macOS; only the task directory, `.state/`, and Claude runtime storage are writable |
 
 **Network and temporary space are grants, not privileges.** Every sandboxed
 child in either runner reaches the network, and every one of them keeps a
-writable `/tmp`. Without the network a live gate fails on the sandbox instead of
+writable `/tmp` (private on Linux for the Claude reviewer, the host's on macOS). Without the network a live gate fails on the sandbox instead of
 on the work and is indistinguishable from a real outage — a child that cannot
 resolve `github.com` reports a reviewed, committed candidate as unpublishable,
 and a child that cannot resolve a provider host reports the provider as down.
@@ -201,7 +201,44 @@ bound, so nothing is lost by starting it here. Read-only reviews instead use the
 Claude discovers applicable `CLAUDE.md`/`AGENTS.md` files from that nested path,
 while the prompt carries the reviewer role and subject explicitly.
 
-Claude's restricted modes depend on its native OS sandbox, which is Linux-specific and needs `bubblewrap` and `socat`. The launcher checks both before starting and **fails closed** when they are missing or the host is not Linux; it never downgrades a requested boundary, because that would make task artifacts claim a confinement that never applied. On such a host, either run the child through Linux or choose `danger-full-access` deliberately.
+Claude's restricted modes are built on Linux and need `bubblewrap` and `socat`. The launcher checks both before starting and **fails closed** when they are missing; it never downgrades a requested boundary, because that would make task artifacts claim a confinement that never applied. On a host that cannot hold the requested mode, either run the child through Linux or choose `danger-full-access` deliberately.
+
+macOS holds exactly one restricted form: the `read-only` reviewer with its task
+notebook, which is what `review` launches. Its boundary is the outer one, so
+Claude's own sandbox is not needed. The launcher wraps the child in
+`/usr/bin/sandbox-exec` with a profile that allows everything except file
+writes, denies writes everywhere, and re-allows the same set the Linux namespace
+rebinds: the notebook, `.state/`, `~/.claude`, `~/.claude.json`, `~/.cache`, and
+`/dev`. Reading, Bash, the network, and ssh are untouched. `workspace-write`
+still refuses on macOS.
+
+- **Temporary space.** macOS has no private `/tmp` to hand out, so the host's
+  `/tmp` and the per-user temporary directory (`$TMPDIR`) are writable: Claude
+  keeps its Bash scratch in the first and `tempfile` uses the second. This is
+  the grant the Codex mapping already makes on Linux. Because that space is
+  shared with the host, each review candidate is denied by name, and the
+  profile orders its rules so that the most specific path decides: a candidate
+  inside temporary space or inside the notebook stays read-only, and a notebook
+  inside its candidate stays writable.
+- **Proof before launch.** A profile is text until the kernel enforces it.
+  Before the reviewer starts, the watcher runs a probe under the exact
+  `sandbox-exec` prefix of the command it is about to launch: one file must be
+  created in the notebook, and creation must be denied in the home directory,
+  in this checkout, and in every candidate. Any other outcome — a missing
+  `sandbox-exec`, a write that got through, a sandbox that would not apply —
+  ends the launch as `failed_to_launch` with no child. A passed probe is
+  recorded as `write_boundary` in `.runner/runner.json`, next to the `command`
+  that carries the profile, and named in `trace.md`.
+- **Seatbelt does not nest.** A process that is already confined cannot start
+  another `sandbox-exec`, so a reviewer cannot launch a second boundary-held
+  child, and a launcher run from inside one refuses at the probe.
+- **Setuid programs do not run.** Seatbelt refuses to execute a setuid binary,
+  so `ps`, `top`, and `sudo` fail with `Operation not permitted` inside the
+  boundary. `pgrep` and `lsof` work and answer the same process questions.
+- **What the boundary is.** It stops the reviewer's own process tree from
+  writing files. Like the Linux form, which leaves the network and host-process
+  visibility unchanged, it is not a jail against a child that deliberately asks
+  another host process to write for it.
 
 Read-only review protects the subject, not the reviewer's notebook. Codex maps
 the mode to a workspace-write sandbox rooted at the task directory. Claude

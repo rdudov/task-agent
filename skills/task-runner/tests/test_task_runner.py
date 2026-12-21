@@ -3,6 +3,9 @@ import argparse
 import contextlib
 import io
 import json
+import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -247,15 +250,18 @@ class TaskRunnerSandboxModeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             notebook = Path(raw) / "001-review"
             notebook.mkdir()
-            command = task_runner.build_command(
-                "claude",
-                "review",
-                task_runner.repo_root(),
-                None,
-                "read-only",
-                notebook,
-                [task_runner.repo_root()],
-            )
+            with mock.patch.object(
+                task_runner, "claude_sandbox_capabilities", return_value={"platform": "linux"}
+            ):
+                command = task_runner.build_command(
+                    "claude",
+                    "review",
+                    task_runner.repo_root(),
+                    None,
+                    "read-only",
+                    notebook,
+                    [task_runner.repo_root()],
+                )
         self.assertEqual(command[0], "bwrap")
         self.assertEqual(command[1:4], ["--ro-bind", "/", "/"])
         self.assertIn(str(notebook), command)
@@ -716,6 +722,154 @@ class TaskRunnerSandboxModeTests(unittest.TestCase):
             payload = json.loads(stdout.getvalue())
             self.assertIsNone(payload["runner"]["process_alive"])
             self.assertEqual(payload["runner"]["process_visibility"], "different_pid_namespace")
+
+
+def _seatbelt_applies() -> bool:
+    """Whether this process can start a Seatbelt sandbox at all.
+
+    False off macOS, and false inside a sandbox: Seatbelt does not nest, so a
+    reviewer running this suite under the boundary cannot ask the kernel again.
+    """
+    if sys.platform != "darwin" or not os.access(task_runner.MACOS_SANDBOX_EXEC, os.X_OK):
+        return False
+    return subprocess.run(
+        [task_runner.MACOS_SANDBOX_EXEC, "-p", "(version 1)(allow default)", "/usr/bin/true"],
+        capture_output=True,
+        check=False,
+    ).returncode == 0
+
+
+class MacosReviewBoundaryTests(unittest.TestCase):
+    """The notebook reviewer's write boundary on macOS.
+
+    The profile text and the refusals are checked on any host. Whether Seatbelt
+    honours that text is a question only the kernel answers, so the last test
+    asks it wherever it can be asked.
+    """
+
+    RULE = re.compile(r'\((allow|deny) file-write\* \((subpath|literal) "((?:[^"\\]|\\.)*)"\)\)')
+
+    def setUp(self) -> None:
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.scratch = Path(scratch.name).resolve()
+        self.user_temp = self.scratch / "user-temp"
+        self.notebook = self.scratch / "checkout" / "tasks" / "001-review"
+        for directory in (self.user_temp, self.notebook):
+            directory.mkdir(parents=True)
+
+    def _rules(self, candidates=()) -> list[tuple[str, str, str]]:
+        with mock.patch.object(task_runner.os, "confstr", return_value=str(self.user_temp)):
+            profile = task_runner.macos_review_profile(self.notebook, candidates)
+        self.assertTrue(profile.startswith("(version 1)(allow default)"))
+        return self.RULE.findall(profile)
+
+    def test_command_is_confined_by_sandbox_exec_and_starts_in_the_notebook(self) -> None:
+        with mock.patch.object(
+            task_runner, "claude_sandbox_capabilities", return_value={"platform": "darwin"}
+        ), mock.patch.object(task_runner.os, "confstr", return_value=str(self.user_temp)):
+            command = task_runner.build_command(
+                "claude", "review", self.scratch, None, "read-only", self.notebook
+            )
+        self.assertEqual(command[:2], [task_runner.MACOS_SANDBOX_EXEC, "-p"])
+        self.assertIn('(deny file-write* (subpath "/"))', command[2])
+        start = command.index("claude")
+        self.assertEqual(command[3:start][0], "/bin/sh")
+        self.assertEqual(command[start - 1], str(self.notebook))
+        self.assertEqual(command[-1], "review")
+        self.assertNotIn("bwrap", command)
+        settings = json.loads(command[command.index("--settings") + 1])
+        self.assertFalse(settings["sandbox"]["enabled"])
+
+    def test_writes_are_denied_everywhere_except_the_reviewer_set(self) -> None:
+        rules = self._rules()
+        self.assertEqual(rules[0], ("deny", "subpath", "/"))
+        allowed = {path for action, _, path in rules if action == "allow"}
+        for path in (self.notebook, self.user_temp, Path("/tmp").resolve(), Path("/dev")):
+            self.assertIn(str(path), allowed)
+        self.assertNotIn(str(Path.home()), allowed)
+        self.assertNotIn(str(self.notebook.parent), allowed)
+
+    def test_the_most_specific_path_decides(self) -> None:
+        around = self.notebook.parents[1]
+        in_temp = self.user_temp / "candidate"
+        inside = self.notebook / "worktree"
+        for directory in (in_temp, inside):
+            directory.mkdir()
+        rules = self._rules([around, in_temp, inside])
+        order = {(action, path): index for index, (action, _, path) in enumerate(rules)}
+        # A notebook inside its candidate stays writable ...
+        self.assertLess(order[("deny", str(around))], order[("allow", str(self.notebook))])
+        # ... and a candidate inside writable space stays read-only.
+        self.assertLess(order[("allow", str(self.user_temp))], order[("deny", str(in_temp))])
+        self.assertLess(order[("allow", str(self.notebook))], order[("deny", str(inside))])
+
+    def test_a_candidate_that_is_the_notebook_is_denied(self) -> None:
+        rules = self._rules([self.notebook])
+        self.assertEqual(rules[-1], ("deny", "subpath", str(self.notebook)))
+
+    def test_a_quote_in_a_path_cannot_end_the_rule(self) -> None:
+        quoted = self.scratch / 'odd"name'
+        quoted.mkdir()
+        rules = self._rules([quoted])
+        self.assertIn(("deny", "subpath", str(quoted).replace('"', '\\"')), rules)
+
+    def test_probe_refuses_and_cleans_up_when_nothing_confines(self) -> None:
+        candidate = self.scratch / "candidate"
+        candidate.mkdir()
+        with self.assertRaises(RuntimeError) as caught:
+            task_runner.probe_macos_write_boundary(
+                ["/usr/bin/env"], self.notebook, [candidate]
+            )
+        self.assertIn("did not hold", str(caught.exception))
+        self.assertEqual(list(candidate.iterdir()), [])
+        self.assertEqual(list(self.notebook.iterdir()), [])
+
+    def test_probe_refuses_when_the_sandbox_does_not_apply(self) -> None:
+        refusing = [sys.executable, "-c", "import sys; sys.exit('sandbox_apply: refused')"]
+        with self.assertRaises(RuntimeError) as caught:
+            task_runner.probe_macos_write_boundary(refusing, self.notebook, [self.scratch])
+        self.assertIn("sandbox_apply: refused", str(caught.exception))
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root ignores file modes")
+    def test_probe_records_what_was_written_and_what_was_denied(self) -> None:
+        candidate = self.scratch / "candidate"
+        candidate.mkdir(mode=0o555)
+        record = task_runner.probe_macos_write_boundary(
+            ["/usr/bin/env"], self.notebook, [candidate]
+        )
+        self.assertEqual(
+            record,
+            {
+                "mechanism": "sandbox-exec",
+                "probe": {str(candidate): "denied", str(self.notebook): "written"},
+            },
+        )
+        self.assertEqual(list(self.notebook.iterdir()), [])
+
+    @unittest.skipUnless(_seatbelt_applies(), "needs macOS outside any sandbox")
+    def test_kernel_enforces_the_profile_the_command_carries(self) -> None:
+        # Real directories, real profile, real kernel. The candidate sits in the
+        # user's temporary space, which the profile makes writable around it.
+        real_temp = Path(tempfile.mkdtemp(prefix="review-boundary-")).resolve()
+        self.addCleanup(shutil.rmtree, real_temp, ignore_errors=True)
+        notebook = real_temp / "tasks" / "001-review"
+        candidate = real_temp / "candidate"
+        for directory in (notebook, candidate):
+            directory.mkdir(parents=True)
+        command = task_runner.build_command(
+            "claude", "review", real_temp, None, "read-only", notebook, [candidate]
+        )
+        record = task_runner.probe_macos_write_boundary(
+            command[:3], notebook, [candidate, Path.home()]
+        )
+        self.assertEqual(
+            record["probe"],
+            {str(candidate): "denied", str(Path.home()): "denied", str(notebook): "written"},
+        )
+        scratch_file = real_temp / "scratch.txt"
+        subprocess.run([*command[:3], "/usr/bin/touch", str(scratch_file)], check=True)
+        self.assertTrue(scratch_file.exists())
 
 
 class SupportedPipelineStopTests(unittest.TestCase):
