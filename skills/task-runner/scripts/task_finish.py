@@ -9,14 +9,21 @@ meets the same check at the one command that closes a task.
 
 Five questions are asked, each from an owner that already exists:
 
-1. delivered -- the task's registered deliverables pass `deliverables.py`;
+1. delivered -- the task's registered deliverables pass `deliverables.py`.
+   Only files registered in the task are asked about: whether a letter or a
+   message reached the person has no owner that answers before the close (the
+   delivery receipts are written by the completion notice, after it), so it is
+   not asked here;
 2. released -- the task's Git work passes `git_publication`, and every product
    from the installation's product table whose repository this task wrote has
    that work installed where the table says, with its services started after it;
 3. preserved -- the task directory and each installation lie under a backup
    root the table declares for their machine;
-4. cleaned up -- nothing in the task's inventory of temporary things
-   (`finish.json` `temporary`) is still there;
+4. cleaned up -- the task has its inventory of temporary things
+   (`finish.json` `temporary`, written empty by the task creator) and nothing in
+   it is still there. A missing inventory is refused only for tasks created on
+   or after the table's `finish_record_required_since` date, so tasks that
+   predate the inventory close as before;
 5. remainder -- whatever is left on purpose is written down with what it is,
    who owns it and the event that brings it back (`finish.json` `remainder`).
 
@@ -55,6 +62,7 @@ PRODUCTS_FILE_NAME = "products.json"
 REMOTE_TIMEOUT_SECONDS = 20
 TEMPORARY_KINDS = ("path", "tmux", "unit", "pid")
 REMAINDER_FIELDS = ("what", "owner", "return_event")
+REQUIRED_SINCE_FIELD = "finish_record_required_since"
 
 
 class _Host:
@@ -117,6 +125,26 @@ def _read_json(path: Path) -> tuple[dict[str, Any], str | None]:
     if not isinstance(value, dict) or value.get("schema_version", 1) != 1:
         return {}, f"{path} is not a version 1 record"
     return value, None
+
+
+def _missing_record_problem(task_dir: Path, table: dict[str, Any]) -> str | None:
+    """A task created after the inventory became mandatory has to carry one."""
+    since = table.get(REQUIRED_SINCE_FIELD)
+    if not isinstance(since, str) or (task_dir / FINISH_RECORD_NAME).exists():
+        return None
+    try:
+        text = (task_dir / "task.md").read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return None
+    created = re.search(r'(?m)^date:\s*"?(\d{4}-\d{2}-\d{2})', text)
+    if created is None or created.group(1) < since:
+        return None
+    return (
+        f"{FINISH_RECORD_NAME} is missing: a task created on {created.group(1)} keeps "
+        "its inventory of temporary things there from creation. Write what this "
+        "task created and on which machine under `temporary` (an empty list when "
+        "it created nothing), and what is left on purpose under `remainder`"
+    )
 
 
 def products_path(task_dir: Path) -> Path:
@@ -366,6 +394,9 @@ def finish_report(task_dir: Path, runner_meta: dict[str, Any] | None = None) -> 
     table, table_error = _read_json(table_file)
     if table_error:
         problems.append(table_error)
+    missing_record = _missing_record_problem(task_dir, table)
+    if missing_record:
+        problems.append(missing_record)
 
     # 1. delivered
     delivered = deliverables.check_deliverables(task_dir)

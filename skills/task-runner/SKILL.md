@@ -1172,7 +1172,10 @@ while anything is unfinished. The answer has two lists: problems, which refuse
 the close and are handed back as the list of what is not done, and waits, which
 are what the task carries on purpose and are never a reason to refuse.
 
-1. Delivered: the registered deliverables pass `deliverables.py`.
+1. Delivered: the registered deliverables pass `deliverables.py`. Only files
+   registered in the task are asked about. Whether a letter or message reached
+   the person is not asked: the delivery receipts are written by the completion
+   notice, after the close, so no owner answers it before the close.
 2. Released: the Git work is saved and published (above), and for every product
    in the installation's product table whose repository the task wrote, the
    installed version contains the task's HEAD and each listed service is active
@@ -1187,9 +1190,14 @@ are what the task carries on purpose and are never a reason to refuse.
    product.
 3. Preserved: the task directory, and each installation it checks, lie under a
    backup root of their machine, where the table declares roots.
-4. Cleaned up: nothing in the task's `finish.json` `temporary` inventory still
-   exists — a `path`, `tmux` session, systemd `unit` or `pid`, on the named
-   `host` (over ssh) or here. An item with `keep: {owner, return_event}` is a wait.
+4. Cleaned up: the task has its `finish.json` and nothing in its `temporary`
+   inventory still exists — a `path`, `tmux` session, systemd `unit` or `pid`, on
+   the named `host` (over ssh) or here. An item with `keep: {owner,
+   return_event}` is a wait. The task creator writes an empty `finish.json` with
+   every new task, so an empty list means "nothing temporary" and a missing file
+   means "no inventory". A missing file is refused for tasks whose frontmatter
+   `date` is on or after the table's `finish_record_required_since`; older tasks
+   and workspaces without that key close as before.
 5. Remainder: every `remainder` entry names `what`, `owner` and `return_event`;
    one that also names a `product` excuses that product's release as a wait.
 

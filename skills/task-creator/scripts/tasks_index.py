@@ -692,6 +692,9 @@ def slugify(title: str) -> str:
 
 # --- commands -----------------------------------------------------------------
 
+FINISH_TEMPLATE = '{\n  "schema_version": 1,\n  "temporary": [],\n  "remainder": []\n}\n'
+
+
 def cmd_add(args: argparse.Namespace) -> int:
     """Discovery and allocation in one transaction, then a directory, then the row.
 
@@ -772,6 +775,9 @@ def cmd_add(args: argparse.Namespace) -> int:
                 (staging / "task.md").write_text(frontmatter + body, encoding="utf-8")
                 (staging / "plan.md").write_text(
                     PLAN_TEMPLATE.format(summary=args.summary), encoding="utf-8")
+                # The inventory of temporary things starts empty with the task,
+                # so the finish check tells "nothing temporary" from "no inventory".
+                (staging / "finish.json").write_text(FINISH_TEMPLATE, encoding="utf-8")
 
                 os.rename(staging, target)
                 published = target

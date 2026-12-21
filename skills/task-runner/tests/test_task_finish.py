@@ -217,6 +217,53 @@ class TemporaryInventoryTests(Workspace):
         self.assertIn("`owner`", report["problems"][0])
 
 
+class MissingInventoryTests(Workspace):
+    """A task created after the inventory became mandatory has to carry one."""
+
+    def require_since(self, date: str) -> None:
+        (self.root / "products.json").write_text(
+            json.dumps({"schema_version": 1, "finish_record_required_since": date,
+                        "hosts": {}, "products": []}),
+            encoding="utf-8",
+        )
+
+    def test_a_new_task_without_an_inventory_is_refused(self) -> None:
+        self.require_since("2026-12-21")
+
+        report = task_finish.finish_report(self.task)
+
+        self.assertFalse(report["finished"])
+        self.assertIn("finish.json is missing", report["problems"][0])
+
+    def test_an_empty_inventory_closes_at_the_first_attempt(self) -> None:
+        self.require_since("2026-12-21")
+        self.finish_record(temporary=[], remainder=[])
+
+        self.assertTrue(task_finish.finish_report(self.task)["finished"])
+
+    def test_a_task_created_before_the_rule_closes_as_before(self) -> None:
+        self.require_since("2026-12-22")
+
+        self.assertTrue(task_finish.finish_report(self.task)["finished"])
+
+    def test_without_the_date_a_missing_inventory_is_not_asked(self) -> None:
+        self.assertTrue(task_finish.finish_report(self.task)["finished"])
+
+    def test_the_task_creator_writes_an_empty_inventory(self) -> None:
+        created = subprocess.run(
+            [sys.executable, str(TASKS_INDEX), "add", "New task", "summary", "--json"],
+            capture_output=True,
+            text=True,
+            env={**os.environ, "TASKS_INDEX_ROOT": str(self.root)},
+        )
+        self.assertEqual(created.returncode, 0, created.stderr)
+        task_dir = self.root / json.loads(created.stdout)["path"]
+        self.assertEqual(
+            json.loads((task_dir / "finish.json").read_text(encoding="utf-8")),
+            {"schema_version": 1, "temporary": [], "remainder": []},
+        )
+
+
 class ReleaseTests(Workspace):
     def setUp(self) -> None:
         super().setUp()

@@ -215,8 +215,9 @@ Before delegation, the parent agent should ensure `task.md` and `plan.md` contai
 
 Both standard and dev-pipeline runs use the same durable completion decision,
 and its finish check also guards every `set-status ... completed`: a task closes
-only when its result is delivered, published and installed, preserved, its
-inventoried temporary things are gone and what is left is written down.
+only when its registered deliverables are in place, it is published and
+installed, preserved, its inventoried temporary things are gone and what is left
+is written down.
 Exit code zero is refused unless task frontmatter is `completed`, the plan has no
 unfinished markers, required evidence has a latest passing result, and required
 review gates are established. A standard author run whose review is still
