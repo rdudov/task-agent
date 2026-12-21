@@ -684,7 +684,7 @@ RUNNER_SESSION_ENV = {
 CLAUDE_SANDBOX_DEPENDENCIES = ("bwrap", "socat")
 
 # The system binary, never a PATH lookup: a shadowing `sandbox-exec` would be the
-# boundary. Claude Code and Codex address Seatbelt through the same path.
+# boundary. Claude Code addresses Seatbelt through the same path.
 MACOS_SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 # `_CS_DARWIN_USER_TEMP_DIR` from <unistd.h>; `os.confstr_names` does not name it.
 MACOS_USER_TEMP_DIR_CONFSTR = 65537
