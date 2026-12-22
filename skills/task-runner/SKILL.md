@@ -365,7 +365,9 @@ A coordinator waits for the end of its executors' runs instead of polling them.
 `start`, `author` and `review` record the tmux pane they were typed from
 (`TMUX`/`TMUX_PANE`, or `TASK_AGENT_WAKE=tmux:<pane>`) with the pane's process id
 in `.runner/wake-target.json`; a launch from no pane keeps the target an earlier
-launch recorded. When the watcher has written a run's terminal record it types
+launch recorded. When the watcher has written a run's terminal record and is
+exiting (an installation entry point may still be sending its own ending notice
+from it, and a launch refuses while that watcher lives), it types
 one line into that pane — task, role, how the run ended, the summary path
 (`report.md`, else `status.json`) — pauses, and submits it with Enter. Each run
 is told once; `.runner/wake.jsonl` records `delivered`, `failed` or

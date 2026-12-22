@@ -107,5 +107,16 @@ class WakeTests(unittest.TestCase):
         self.assertNotIn("TMUX", env)
 
 
+
+class WakeTimingTests(unittest.TestCase):
+    def test_wake_waits_for_the_supervising_process_to_leave(self):
+        """An installation may keep the watcher alive after the engine returns."""
+        with mock.patch.object(task_runner.atexit, "register") as register, \
+                mock.patch.object(task_runner, "notify_coordinator") as notify:
+            task_runner.wake_coordinator_at_exit(Path("/tmp/12-demo"))
+        notify.assert_not_called()
+        register.assert_called_once_with(notify, Path("/tmp/12-demo"))
+
+
 if __name__ == "__main__":
     unittest.main()

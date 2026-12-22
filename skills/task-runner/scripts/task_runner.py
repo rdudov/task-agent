@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import atexit
 import contextlib
 import fcntl
 import hashlib
@@ -3859,7 +3860,7 @@ def cmd_run_child(args: argparse.Namespace) -> None:
             "outcome": outcome,
         },
     )
-    notify_coordinator(task_dir)
+    wake_coordinator_at_exit(task_dir)
 
 
 def cmd_monitor_existing(args: argparse.Namespace) -> None:
@@ -3965,7 +3966,18 @@ def cmd_monitor_existing(args: argparse.Namespace) -> None:
             "because no terminal state was recorded.",
         )
     update_runner_meta(task_dir, {"finished_at": utc_now(), "outcome": outcome})
-    notify_coordinator(task_dir)
+    wake_coordinator_at_exit(task_dir)
+
+
+def wake_coordinator_at_exit(task_dir: Path) -> None:
+    """Wake the coordinator only when this supervising process is leaving.
+
+    An installation entry point may keep the watcher alive after the engine
+    returned (Companion sends its own ending notice from it), and a launch
+    refuses while the previous watcher lives. A wake sent before that would
+    invite the coordinator's next command straight into that refusal.
+    """
+    atexit.register(notify_coordinator, task_dir)
 
 
 def notify_coordinator(task_dir: Path) -> None:
