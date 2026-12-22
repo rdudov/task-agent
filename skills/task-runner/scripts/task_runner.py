@@ -1319,6 +1319,29 @@ def macos_review_profile(
     )
 
 
+def linux_review_mounts(
+    notebook: Path, candidates: tuple[Path, ...] | list[Path] = ()
+) -> list[str]:
+    """bwrap mounts over the read-only host for a notebook reviewer on Linux.
+
+    The writable paths are rebound writable and the review candidates are
+    rebound read-only again. bwrap applies mounts in order and a later, deeper
+    mount covers an earlier one, so mounts run from the shortest path to the
+    longest: a candidate clone kept inside the task notebook stays read-only,
+    and a notebook inside a candidate stays writable -- the same decision the
+    macOS profile makes.
+    """
+    rules = [
+        *(("--bind", path) for path in claude_review_writable_paths(notebook)),
+        *(("--ro-bind", path) for path in candidates if path.exists()),
+    ]
+    resolved = sorted(
+        ((option, path.resolve()) for option, path in rules),
+        key=lambda rule: (len(rule[1].parts), rule[0] == "--ro-bind"),
+    )
+    return [item for option, path in resolved for item in (option, str(path), str(path))]
+
+
 MACOS_BOUNDARY_PROBE = """\
 import json, os, sys
 outcome = {}
@@ -1468,10 +1491,9 @@ def build_command(
                     "--dev-bind", "/dev", "/dev",
                     "--proc", "/proc",
                     "--tmpfs", "/tmp",
+                    *linux_review_mounts(notebook, access_directories),
+                    "--chdir", str(notebook), "--",
                 ]
-                for path in claude_review_writable_paths(notebook):
-                    boundary.extend(["--bind", str(path), str(path)])
-                boundary.extend(["--chdir", str(notebook), "--"])
             command = [*boundary, *command]
         return command
 

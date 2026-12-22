@@ -268,6 +268,24 @@ class TaskRunnerSandboxModeTests(unittest.TestCase):
         self.assertIn("claude", command)
         self.assertLess(command.index("--"), command.index("claude"))
 
+    def test_linux_boundary_keeps_a_candidate_inside_the_notebook_read_only(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            notebook = (Path(raw) / "001-review").resolve()
+            clone = notebook / "repo"
+            clone.mkdir(parents=True)
+            outer = (Path(raw) / "work").resolve()
+            inner_notebook = outer / "tasks" / "002-review"
+            inner_notebook.mkdir(parents=True)
+            mounts = task_runner.linux_review_mounts(notebook, [clone])
+            nested = task_runner.linux_review_mounts(inner_notebook, [outer])
+        self.assertLess(
+            mounts.index(str(notebook)), mounts.index(str(clone)),
+            "the clone must be remounted after the notebook it lives in",
+        )
+        self.assertEqual(mounts[mounts.index(str(clone)) - 1], "--ro-bind")
+        self.assertEqual(nested[nested.index(str(inner_notebook)) - 1], "--bind")
+        self.assertLess(nested.index(str(outer)), nested.index(str(inner_notebook)))
+
     def test_second_live_run_is_refused_before_metadata_replacement(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             task = Path(raw) / "001-example"

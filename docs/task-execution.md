@@ -671,7 +671,9 @@ nested sandbox is disabled, its Read/Grep/Glob/Web/Bash/Write/Edit tools run wit
 non-interactive permission bypass, the host tree is read-only, and only the
 notebook, task index, `/tmp`, and Claude-owned runtime storage stay
 writable. On Linux that boundary is a bubblewrap mount namespace with a private
-`/tmp`. On macOS it is a `sandbox-exec` (Seatbelt) profile that denies file
+`/tmp`; mounts run from the shortest path to the longest, so a candidate clone
+kept inside the notebook is rebound read-only and a notebook inside a candidate
+stays writable. On macOS it is a `sandbox-exec` (Seatbelt) profile that denies file
 writes outside the same set; the host's `/tmp` and per-user temporary directory
 are writable there, every candidate is denied by name, and the launch is refused
 unless a probe under that exact profile is denied in the home directory, the
