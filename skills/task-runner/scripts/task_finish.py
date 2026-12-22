@@ -9,11 +9,13 @@ meets the same check at the one command that closes a task.
 
 Five questions are asked, each from an owner that already exists:
 
-1. delivered -- the task's registered deliverables pass `deliverables.py`.
-   Only files registered in the task are asked about: whether a letter or a
-   message reached the person has no owner that answers before the close (the
-   delivery receipts are written by the completion notice, after it), so it is
-   not asked here;
+1. delivered -- the task's registered deliverables pass `deliverables.py`,
+   and, when the product table names a `delivery_check` command, that command
+   confirms each registered file reached the person. The installation owns its
+   mail receipts, so the engine only runs the command with the task directory
+   appended and reads `{"undelivered": [...]}` back; a command that cannot run
+   or answers nothing readable is a problem, never a pass. Without the command
+   only the files themselves are asked about;
 2. released -- the task's Git work passes `git_publication`, and every product
    from the installation's product table whose repository this task wrote has
    that work installed where the table says, with its services started after it;
@@ -371,6 +373,32 @@ def _releases(
     return problems, waits
 
 
+def _delivery_problems(task_dir: Path, table: dict[str, Any]) -> list[str]:
+    """Registered files without a delivery receipt, asked of the installation."""
+    command = table.get("delivery_check")
+    if not command or not (task_dir / "deliverables" / "manifest.json").is_file():
+        return []
+    if not isinstance(command, list) or not all(isinstance(part, str) for part in command):
+        return ["delivery_check in the product table must be a command as a list of strings"]
+    completed = None
+    try:
+        completed = subprocess.run(
+            [*command, str(task_dir)], capture_output=True, text=True,
+            timeout=REMOTE_TIMEOUT_SECONDS,
+        )
+        answer = json.loads(completed.stdout)
+        undelivered = answer["undelivered"]
+        if not isinstance(undelivered, list):
+            raise TypeError("undelivered is not a list")
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
+        detail = (completed.stderr.strip() if completed else "") or str(exc)
+        return [f"deliverables: the delivery check could not answer: {detail[:300]}"]
+    return [
+        f"deliverables: {name} has no mail receipt; deliver it to the person first"
+        for name in undelivered
+    ]
+
+
 def finish_report(task_dir: Path, runner_meta: dict[str, Any] | None = None) -> dict[str, Any]:
     """Problems that keep this task open, and the waits it carries on purpose."""
     if runner_meta is None:
@@ -399,6 +427,8 @@ def finish_report(task_dir: Path, runner_meta: dict[str, Any] | None = None) -> 
     # 1. delivered
     delivered = deliverables.check_deliverables(task_dir)
     problems.extend(f"deliverables: {item}" for item in delivered.get("errors", []))
+    if not delivered.get("errors"):
+        problems.extend(_delivery_problems(task_dir, table))
 
     # 5. remainder (read first: it excuses releases)
     remainder_problems, remainder_waits, excused = _remainder(record)
