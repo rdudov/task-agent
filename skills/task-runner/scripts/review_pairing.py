@@ -109,7 +109,8 @@ def probe_command(provider: str, executable: str) -> list[str]:
             executable, "--ask-for-approval", "never", "exec", "--ephemeral",
             "--skip-git-repo-check", "--sandbox", "read-only", PROBE_PROMPT,
         ]
-    return [executable, "--print", "--tools", "", PROBE_PROMPT]
+    # `--tools` is variadic: `--` ends it, or the prompt is read as a tool name.
+    return [executable, "--print", "--tools", "", "--", PROBE_PROMPT]
 
 
 def probe(provider: str, executable: str) -> dict[str, Any]:

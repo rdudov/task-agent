@@ -97,7 +97,10 @@ class SelectionTests(unittest.TestCase):
             result = review_pairing.probe("claude", "claude")
         self.assertFalse(result["available"])
         self.assertIn("usage limit", result["detail"])
-        self.assertIn("--print", run.call_args.args[0])
+        command = run.call_args.args[0]
+        self.assertIn("--print", command)
+        # The prompt must follow `--`, or Claude reads it as a `--tools` value.
+        self.assertEqual(command[-2:], ["--", review_pairing.PROBE_PROMPT])
         with mock.patch.object(review_pairing.subprocess, "run", side_effect=FileNotFoundError):
             self.assertFalse(review_pairing.probe("codex", "codex")["available"])
 
