@@ -114,6 +114,13 @@ where the Quick Start installs PyYAML. `TASK_AGENT_PYTHON` can select another
 executable explicitly; only when neither exists do they fall back to `python3`
 from `PATH`.
 
+`--origin KIND --origin-ref SOURCE` records where the task came from, once, at
+creation: KIND is `owner_request`, `product_breakage`, `product_proposal` or
+`followup`, SOURCE (one line, at most 300 characters, requires `--origin`) names
+the channel and message id, letter id or parent task. Both are written to the
+frontmatter as `origin` and `origin_ref`; a task created without them has no
+origin record, and no command back-fills one.
+
 Remote intake callers must also pass a stable `--request-id VALUE`. The value is
 stored in `task.md` frontmatter and indexed uniquely. Repeating `add` with the
 same request id returns the original task with `"reused": true`; this remains
@@ -290,6 +297,8 @@ slug: "123-task-slug"
 title: "<Task title>"
 date: 2026-07-27
 status: "planned"
+origin: "owner_request"        # optional, set only at creation
+origin_ref: "telegram:<chat>:<message>"  # optional, with origin
 projects: []
 trips: []
 ---

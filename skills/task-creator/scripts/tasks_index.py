@@ -692,6 +692,11 @@ def slugify(title: str) -> str:
 
 # --- commands -----------------------------------------------------------------
 
+# Where a task came from, as its creator knows it at creation. Readers (the
+# product's morning standup) take the field as a record; a task without it has
+# no record, and a reader must not present a guess as one.
+ORIGINS = ("owner_request", "product_breakage", "product_proposal", "followup")
+
 FINISH_TEMPLATE = '{\n  "schema_version": 1,\n  "temporary": [],\n  "remainder": []\n}\n'
 
 
@@ -710,6 +715,11 @@ def cmd_add(args: argparse.Namespace) -> int:
         args.request_id = args.request_id.strip()
         if not args.request_id or len(args.request_id) > 200:
             raise TaskIndexError("--request-id must be a non-empty string of at most 200 characters")
+    if args.origin_ref is not None:
+        args.origin_ref = args.origin_ref.strip()
+        if not args.origin or not args.origin_ref or len(args.origin_ref) > 300 \
+                or "\n" in args.origin_ref:
+            raise TaskIndexError("--origin-ref needs --origin and one line of at most 300 characters")
     projects = validate_links(args.project or [])
     trips = validate_links(args.trip or [])
     TASKS_DIR.mkdir(parents=True, exist_ok=True)
@@ -756,6 +766,11 @@ def cmd_add(args: argparse.Namespace) -> int:
                     (
                         f"request_id: {json.dumps(args.request_id, ensure_ascii=False)}\n"
                         if args.request_id else ""
+                    ),
+                    f"origin: {json.dumps(args.origin)}\n" if args.origin else "",
+                    (
+                        f"origin_ref: {json.dumps(args.origin_ref, ensure_ascii=False)}\n"
+                        if args.origin_ref else ""
                     ),
                     f"projects: {json.dumps(projects, ensure_ascii=False)}\n",
                     f"trips: {json.dumps(trips, ensure_ascii=False)}\n",
@@ -1247,6 +1262,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_add.add_argument(
         "--request-id",
         help="optional durable idempotency key; replay returns the originally allocated task",
+    )
+    p_add.add_argument(
+        "--origin", choices=ORIGINS,
+        help="where the task came from: the owner's request, a breakage the product found, "
+             "the product's proposal, or the follow-up of an earlier task",
+    )
+    p_add.add_argument(
+        "--origin-ref",
+        help="the source behind --origin: channel and message id, letter id or parent task",
     )
     p_add.add_argument("--json", action="store_true",
                        help="print {id, slug, title, path, reused} with a repo-relative path")

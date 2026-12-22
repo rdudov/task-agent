@@ -43,3 +43,21 @@ def test_distinct_request_ids_allocate_distinct_tasks(tmp_path):
     first = run(tmp_path, "add", "One", "request", "one", "--json", "--request-id", "one")
     second = run(tmp_path, "add", "Two", "request", "two", "--json", "--request-id", "two")
     assert first["id"] != second["id"]
+
+
+def test_origin_is_written_once_at_creation_and_read_back(tmp_path):
+    (tmp_path / "tasks").mkdir()
+    created = run(tmp_path, "add", "Owner task", "from a message", "owner", "--json",
+                  "--origin", "owner_request", "--origin-ref", "telegram:1000:42")
+    text = (tmp_path / created["path"] / "task.md").read_text(encoding="utf-8")
+    head = text.split("---\n")[1]
+    assert 'origin: "owner_request"\n' in head
+    assert 'origin_ref: "telegram:1000:42"\n' in head
+    plain = run(tmp_path, "add", "Plain task", "no origin", "plain", "--json")
+    assert "origin" not in (tmp_path / plain["path"] / "task.md").read_text(encoding="utf-8").split("---\n")[1]
+    for bad in (["--origin", "guess"], ["--origin-ref", "telegram:1"],
+                ["--origin", "followup", "--origin-ref", "x" * 301]):
+        result = subprocess.run([sys.executable, str(TOOL), "add", "Bad", "bad", "bad", *bad],
+                                cwd=tmp_path, env={**os.environ, "TASKS_INDEX_ROOT": str(tmp_path)},
+                                capture_output=True, text=True)
+        assert result.returncode != 0
