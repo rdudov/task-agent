@@ -65,7 +65,7 @@ try:  # package install
         published_review_verdict,
         require_review_verdict_contract,
     )
-    from . import product_review, review_admission, run_facts, task_phases, task_workspace, write_admission
+    from . import coordinator_wake, product_review, review_admission, review_pairing, run_facts, task_phases, task_workspace, write_admission
 except ImportError:  # direct repository script
     from application_adapter import (
         APPLICATION_API_VERSION,
@@ -113,8 +113,10 @@ except ImportError:  # direct repository script
         published_review_verdict,
         require_review_verdict_contract,
     )
+    import coordinator_wake
     import product_review
     import review_admission
+    import review_pairing
     import run_facts
     import task_phases
     import task_workspace
@@ -1097,6 +1099,10 @@ def child_environment(runner: str) -> dict[str, str]:
     for names in RUNNER_SESSION_ENV.values():
         for name in names:
             env.pop(name, None)
+    # The launching coordinator's terminal pane is its own: a child must neither
+    # type into it nor hand it on as the wake target of tasks the child launches.
+    for name in ("TMUX", "TMUX_PANE", "TASK_AGENT_WAKE"):
+        env.pop(name, None)
     if runner == "claude":
         env["IS_SANDBOX"] = "1"
     return env
@@ -2380,6 +2386,38 @@ def configured_assurance(args: argparse.Namespace) -> dict | None:
     return value or None
 
 
+def launch_assurance(
+    args: argparse.Namespace, is_review_launch: bool
+) -> tuple[dict | None, dict | None]:
+    """The assurance this launch is admitted under, and the pairing behind it.
+
+    An author launch with an installation review pairing has its reviewer chosen
+    here by a real launch probe (`review_pairing`); the pairing replaces, rather
+    than joins, a directly named assurance document. A review launch carries the
+    selection `cmd_review` already made for it.
+    """
+    if is_review_launch:
+        return configured_assurance(args), getattr(args, "review_selection", None)
+    path = getattr(args, "review_pairing", None)
+    if not path:
+        return configured_assurance(args), None
+    if getattr(args, "assurance_config", None) or getattr(args, "prepared_assurance", None):
+        raise SystemExit(
+            "--review-pairing selects the assurance itself; do not also pass "
+            "--assurance-config."
+        )
+    try:
+        pairing = review_pairing.load(path)
+    except review_pairing.ReviewPairingError as exc:
+        raise SystemExit(str(exc)) from None
+    provider = review_admission.RUNNER_TO_PROVIDER.get(args.runner, args.runner)
+    assurance, selection = review_pairing.select(pairing, provider)
+    if assurance is None:
+        return None, None
+    selection["pairing"] = pairing
+    return assurance, selection
+
+
 def cmd_start(args: argparse.Namespace) -> None:
     root = repo_root()
     task_dir = resolve_task_dir(args.task_dir)
@@ -2442,6 +2480,12 @@ def cmd_start(args: argparse.Namespace) -> None:
     # `committing` is about this launch's own records, not about the binding: a
     # dry run is evaluated and refused identically and writes neither its refusal
     # nor the outage number another number owes.
+    assurance, pairing_selection = launch_assurance(args, is_review_launch)
+    if committing:
+        try:
+            coordinator_wake.remember_target(task_dir, coordinator_wake.detect_target())
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from None
     try:
         review_record = review_admission.admit_launch(
             task_dir,
@@ -2456,7 +2500,8 @@ def cmd_start(args: argparse.Namespace) -> None:
                 if review_kind == "statement"
                 else None
             ),
-            assurance=configured_assurance(args),
+            assurance=assurance,
+            review_pairing=pairing_selection,
             persist=committing,
         )
     except review_admission.ReviewAdmissionError as exc:
@@ -2904,6 +2949,20 @@ def cmd_review(args: argparse.Namespace) -> None:
             "The bound author admission has an invalid target profile. Refusing "
             "to guess a repository for the reviewer."
         )
+    pairing = admission.get("review_pairing") if isinstance(admission, dict) else None
+    if isinstance(pairing, dict) and pairing.get("configured"):
+        # The author was admitted under an installation pairing: probe again, so a
+        # preferred reviewer that came back reviews, and one that went away is
+        # replaced by the allowed fallback with its reason on record.
+        provider = review_admission.RUNNER_TO_PROVIDER.get(pair.get("author_runner"))
+        _, selection = review_pairing.select(pairing["pairing"], provider)
+        selection["pairing"] = pairing["pairing"]
+        reviewer = review_admission.PROVIDER_TO_RUNNER.get(selection["reviewer"])
+        args.review_selection = selection
+        if not getattr(args, "model", None):
+            args.model = review_pairing.review_model(pairing["pairing"], selection["reviewer"])
+        if not getattr(args, "dry_run", False):
+            append_trace(task_dir, f"Review pairing probe: {selection['reason']}.")
     args.runner = reviewer
     args.workflow = "standard"
     args.require_review_verdict = True
@@ -3115,9 +3174,11 @@ def record_standard_review_round(task_dir: Path, runner: str) -> dict | None:
     verdict = published_review_verdict(task_dir)
     try:
         decision = review_admission.standard_review_decision(task_dir, verdict)
+        selection = (admission.get("pair") or {}).get("review_selection")
         entry = review_admission.record_review_round(
             task_dir, event_id=event_id, decision=decision,
             review_provider=runner, review_attempt=run_key,
+            review_selection=selection,
         )
     except ValueError as exc:
         obligation = review_admission.record_infrastructure_obligation(
@@ -3798,6 +3859,7 @@ def cmd_run_child(args: argparse.Namespace) -> None:
             "outcome": outcome,
         },
     )
+    notify_coordinator(task_dir)
 
 
 def cmd_monitor_existing(args: argparse.Namespace) -> None:
@@ -3903,6 +3965,36 @@ def cmd_monitor_existing(args: argparse.Namespace) -> None:
             "because no terminal state was recorded.",
         )
     update_runner_meta(task_dir, {"finished_at": utc_now(), "outcome": outcome})
+    notify_coordinator(task_dir)
+
+
+def notify_coordinator(task_dir: Path) -> None:
+    """Wake the session that launched this task; a failure is traced, never raised.
+
+    The run is already over and recorded. A lost wake is what `wake-sweep`
+    exists for, so nothing here may turn into a different ending.
+    """
+    try:
+        entry = coordinator_wake.wake(
+            task_dir, read_json(runner_meta_path(task_dir)), source="watcher"
+        )
+    except Exception as exc:  # noqa: BLE001 - the ending must stay as recorded
+        append_trace(task_dir, f"Could not wake the coordinator session: {exc}")
+        return
+    if entry:
+        append_trace(task_dir, f"Coordinator wake {entry['outcome']}: {entry['detail']}.")
+
+
+def cmd_wake_sweep(args: argparse.Namespace) -> None:
+    """Model-free safety net: wake coordinators whose run-end event was lost."""
+    tasks = repo_root() / "tasks"
+    results = coordinator_wake.sweep(tasks, live=live_run_processes, hours=args.hours)
+    for entry in results:
+        append_trace(
+            tasks / entry["task"],
+            f"Coordinator wake by sweep {entry['outcome']}: {entry['detail']}.",
+        )
+    print(json.dumps({"woken": results}, ensure_ascii=False, indent=2))
 
 
 def cmd_reattach(args: argparse.Namespace) -> None:
@@ -4241,6 +4333,13 @@ def parse_args() -> argparse.Namespace:
         help="Installation assurance configuration used for admission and dev-pipeline.",
     )
     start_parser.add_argument(
+        "--review-pairing",
+        help=(
+            "Installation review pairing: preferred reviewer per author and an "
+            "allowed same-provider fallback, chosen by a real launch probe."
+        ),
+    )
+    start_parser.add_argument(
         "--review-packet",
         help="Digest-bound review packet for automatic assurance handoff.",
     )
@@ -4290,9 +4389,20 @@ def parse_args() -> argparse.Namespace:
     author_parser.add_argument("--destination", help="Opaque delivery destination.")
     author_parser.add_argument("--memory-limit")
     author_parser.add_argument("--assurance-config")
+    author_parser.add_argument("--review-pairing")
     author_parser.add_argument("--dry-run", action="store_true")
     author_parser.add_argument("--foreground", action="store_true")
     author_parser.set_defaults(func=cmd_author)
+
+    wake_parser = subparsers.add_parser(
+        "wake-sweep",
+        help="Wake coordinator sessions whose run-end event was lost (no model).",
+    )
+    wake_parser.add_argument(
+        "--hours", type=float, default=72.0,
+        help="Only consider runs whose record changed within this many hours.",
+    )
+    wake_parser.set_defaults(func=cmd_wake_sweep)
 
     review_parser = subparsers.add_parser(
         "review",

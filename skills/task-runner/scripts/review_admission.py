@@ -716,6 +716,7 @@ def resolve_review_launch_pair(
     access_grant: dict[str, Any] | None = None,
     expected_author_runner: str | None = None,
     assurance: dict[str, Any] | None = None,
+    review_selection: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Check that this review is the one the number was promised.
 
@@ -819,6 +820,11 @@ def resolve_review_launch_pair(
             }
         )
         return pair
+    pairing = binding.get("review_pairing")
+    if isinstance(pairing, dict) and pairing.get("configured"):
+        return _paired_review_launch(
+            pair, pairing, review_selection, reviewer_runner, author_runner, grant
+        )
     if reviewer_family == author_family and strategy != ISOLATED_SAME_PROVIDER:
         pair.update(
             {
@@ -867,6 +873,74 @@ def resolve_review_launch_pair(
                 f"`{reviewer_runner}` is the {reviewer_family} reviewer bound under "
                 f"assurance strategy `{strategy}` before its {author_family} author started"
             ),
+        }
+    )
+    return pair
+
+
+def _paired_review_launch(
+    pair: dict[str, Any],
+    pairing: dict[str, Any],
+    selection: dict[str, Any] | None,
+    reviewer_runner: str,
+    author_runner: str | None,
+    grant: dict[str, Any],
+) -> dict[str, Any]:
+    """Admit the reviewer an installation pairing allows at this moment.
+
+    The preferred provider may always review. The author's own provider may
+    review only as the configured fallback, only when this launch's own probe
+    found the preferred one unreachable, and only read-only. Either way the
+    pair records which provider reviews and why.
+    """
+    preferred = PROVIDER_TO_RUNNER.get(str(pairing.get("preferred_reviewer")))
+    selected = selection if isinstance(selection, dict) else {}
+    pair["review_selection"] = selected or None
+    reason = selected.get("reason") or "no review-time probe was recorded"
+    if reviewer_runner == preferred:
+        pair.update(
+            {
+                "assurance_strategy": CROSS_PROVIDER,
+                "bound": True,
+                "outcome": "bound",
+                "detail": f"`{reviewer_runner}` is the preferred reviewer: {reason}",
+            }
+        )
+        return pair
+    fallback_now = (
+        pairing.get("fallback") == ISOLATED_SAME_PROVIDER
+        and reviewer_runner == author_runner
+        and selected.get("reviewer") == RUNNER_TO_PROVIDER.get(author_runner)
+        and not (selected.get("probe") or {}).get("available", True)
+    )
+    if not fallback_now:
+        pair.update(
+            {
+                "outcome": "review_by_unbound_family",
+                "detail": (
+                    f"`{reviewer_runner}` is neither the preferred reviewer `{preferred}` "
+                    "nor an allowed fallback after a failed probe of it"
+                ),
+            }
+        )
+        return pair
+    if grant.get("sandbox_mode") != "read-only" or bool(grant.get("grants_write")):
+        pair.update(
+            {
+                "outcome": "same_provider_review_not_read_only",
+                "detail": (
+                    "the same-provider fallback review must be read-only, but this launch "
+                    f"observed sandbox mode `{grant.get('sandbox_mode') or 'unknown'}`"
+                ),
+            }
+        )
+        return pair
+    pair.update(
+        {
+            "assurance_strategy": ISOLATED_SAME_PROVIDER,
+            "bound": True,
+            "outcome": "bound",
+            "detail": f"fallback reviewer `{reviewer_runner}` in a fresh read-only session: {reason}",
         }
     )
     return pair
@@ -956,10 +1030,17 @@ def evaluate(
     review_launch: bool = False,
     expected_author_runner: str | None = None,
     assurance: dict[str, Any] | None = None,
+    review_pairing: dict[str, Any] | None = None,
     which: Callable[[str], str | None] = shutil.which,
     configured_resolver: Callable[[str], str | None] = resolve_executable,
 ) -> dict[str, Any]:
-    """Produce the full admission record without writing or refusing anything."""
+    """Produce the full admission record without writing or refusing anything.
+
+    `review_pairing` is the selection an installation pairing made for this
+    launch (`review_pairing.select`): for an author it is stored with the
+    binding so the review can probe again; for a review it is the probe that
+    decided which reviewer this is.
+    """
     classification = classify_work(
         task_dir,
         workflow=workflow,
@@ -975,6 +1056,7 @@ def evaluate(
             access_grant=access_grant,
             expected_author_runner=expected_author_runner,
             assurance=assurance,
+            review_selection=review_pairing,
         )
     else:
         pair = resolve_pair(
@@ -999,6 +1081,10 @@ def evaluate(
         "assurance_source": pair.get("assurance_source", "bound_author_admission"),
         "rework_rounds": "unlimited",
     }
+    if review_pairing and classification["work_class"] != REVIEW:
+        record["review_pairing"] = review_pairing
+        if review_pairing.get("configured"):
+            pair["detail"] = f"{pair.get('detail')}; {review_pairing.get('reason')}"
     grant = access_grant if isinstance(access_grant, dict) else {}
     record["access_profile"] = {
         "role": "reviewer" if classification["work_class"] == REVIEW else "author",
@@ -1268,6 +1354,7 @@ def admit_launch(
     review_launch: bool = False,
     expected_author_runner: str | None = None,
     assurance: dict[str, Any] | None = None,
+    review_pairing: dict[str, Any] | None = None,
     which: Callable[[str], str | None] = shutil.which,
     configured_resolver: Callable[[str], str | None] = resolve_executable,
     persist: bool = True,
@@ -1300,6 +1387,7 @@ def admit_launch(
         review_launch=review_launch,
         expected_author_runner=expected_author_runner,
         assurance=assurance,
+        review_pairing=review_pairing,
         which=which,
         configured_resolver=configured_resolver,
     )
@@ -1741,6 +1829,7 @@ def record_review_round(
     review_provider: str | None = None,
     recorded_at: str | None = None,
     review_attempt: str | None = None,
+    review_selection: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Append one review round and report findings this task has already seen.
 
@@ -1780,6 +1869,12 @@ def record_review_round(
         "review_attempt": review_attempt,
         "repeated_finding_ids": repeated,
     }
+    if review_selection:
+        # Who reviewed and why not the other provider, kept with the round.
+        entry["review_selection"] = {
+            key: review_selection.get(key)
+            for key in ("preferred_reviewer", "reviewer", "reason", "probe")
+        }
     entry["warning"] = repeat_warning(repeated, entry["round"]) if repeated else None
     if review_attempt is not None:
         try:
@@ -1919,6 +2014,28 @@ def independent_review_status(
             "the standard next-action owner distinguishes correction, user wait and no progress"
         )
         return status
+    pairing = binding.get("review_pairing")
+    if isinstance(pairing, dict) and pairing.get("configured"):
+        # Under an installation pairing the reviewer is chosen at review time:
+        # the preferred family, or the author's family only as a recorded
+        # fallback after a failed probe of the preferred one.
+        preferred_family = family_of(PROVIDER_TO_RUNNER.get(str(pairing.get("preferred_reviewer"))))
+        selection = last.get("review_selection") or {}
+        fallback_round = (
+            pairing.get("fallback") == ISOLATED_SAME_PROVIDER
+            and last_family == author_family
+            and not (selection.get("probe") or {}).get("available", True)
+        )
+        if last_family != preferred_family and not fallback_round:
+            status["satisfied"] = False
+            status["reason"] = (
+                f"the approval on record is round {last.get('round')} by {last_family}, "
+                f"which is neither the preferred {preferred_family} reviewer nor a "
+                "recorded fallback after a failed probe"
+            )
+            return status
+        strategy = ISOLATED_SAME_PROVIDER if fallback_round else CROSS_PROVIDER
+        reviewer_family = last_family
     if (
         strategy != ISOLATED_SAME_PROVIDER
         and author_family

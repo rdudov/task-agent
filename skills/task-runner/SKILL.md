@@ -359,6 +359,25 @@ Restore supervision of a child whose watcher was lost:
 .venv/bin/python skills/task-runner/scripts/task_runner.py reattach tasks/001-example
 ```
 
+## Coordinator Wake
+
+A coordinator waits for the end of its executors' runs instead of polling them.
+`start`, `author` and `review` record the tmux pane they were typed from
+(`TMUX`/`TMUX_PANE`, or `TASK_AGENT_WAKE=tmux:<pane>`) with the pane's process id
+in `.runner/wake-target.json`; a launch from no pane keeps the target an earlier
+launch recorded. When the watcher has written a run's terminal record it types
+one line into that pane — task, role, how the run ended, the summary path
+(`report.md`, else `status.json`) — pauses, and submits it with Enter. Each run
+is told once; `.runner/wake.jsonl` records `delivered`, `failed` or
+`target_gone` (the pane is gone or now belongs to another process). A wake
+failure is traced and never changes the run's ending. `task_runner.py
+wake-sweep [--hours 72]` is the model-free safety net: it finds every task with
+a wake target whose latest run has no live child or watcher under the recorded
+kernel identity and was not yet told, and tells it, saying so when the watcher
+never reported the end. Installations run it on a timer. Child environments
+drop `TMUX`, `TMUX_PANE` and `TASK_AGENT_WAKE`, so a child neither types into
+the coordinator's pane nor hands it on.
+
 ## Process Supervision
 
 `start` returns as soon as the run is confirmed, and the work continues without it. The caller spawns a watcher in its own session; the watcher spawns the child in another. Neither is in the caller's process group, so closing the terminal that started the run does not end it.
@@ -622,7 +641,24 @@ beats inventing one.
 ## Review Admission
 
 A material launch that nobody independent can check is refused before the author
-starts. `review_admission.py` decides that at launch time, and the decision is
+starts.
+
+**Installation review pairing.** `--review-pairing FILE` on `start`/`author`
+replaces a directly named `--assurance-config` (passing both is refused). The
+file (`review_pairing.py`) names executables per provider, optionally a
+`review_model`, and per author provider a `preferred_reviewer` of the other
+provider and an optional `fallback: isolated_same_provider`. Before the author
+starts, a real one-word launch of the preferred provider decides: it answered
+→ a `cross_provider` assurance document; it did not and a fallback is allowed →
+`isolated_same_provider` on the author's provider, reason recorded. The
+document is then validated and bound like any configured one. The selection,
+with its probe, is stored as `review_pairing` in the author admission. `review`
+probes again: a preferred provider that came back reviews, one that went away is
+replaced by the fallback; the review admission accepts the same provider only
+read-only and only after its own failed probe, and the review round carries
+`review_selection` (who reviewed and why). Acceptance takes an approval by the
+preferred family or by a recorded fallback round. `review` without `--model`
+uses the selected provider's `review_model`. No file, no change. `review_admission.py` decides that at launch time, and the decision is
 recorded in `.runner/review-admission.json`, `status.json`, and `trace.md`
 whatever the outcome.
 
@@ -1172,10 +1208,13 @@ while anything is unfinished. The answer has two lists: problems, which refuse
 the close and are handed back as the list of what is not done, and waits, which
 are what the task carries on purpose and are never a reason to refuse.
 
-1. Delivered: the registered deliverables pass `deliverables.py`. Only files
-   registered in the task are asked about. Whether a letter or message reached
-   the person is not asked: the delivery receipts are written by the completion
-   notice, after the close, so no owner answers it before the close.
+1. Delivered: the registered deliverables pass `deliverables.py`. When the
+   product table names `delivery_check` — a command as a list of strings — the
+   check also runs it with the task directory appended and refuses every file
+   listed in its `{"undelivered": [...]}` answer as having no mail receipt. The
+   installation owns its receipts; a command that cannot run or answers nothing
+   readable is a problem, never a pass. Without `delivery_check` only the files
+   are asked about.
 2. Released: the Git work is saved and published (above), and for every product
    in the installation's product table whose repository the task wrote, the
    installed version contains the task's HEAD and each listed service is active

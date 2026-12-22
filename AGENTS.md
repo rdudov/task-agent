@@ -149,6 +149,12 @@ Files the user explicitly requested are a separate, user-facing class of output.
   fresh read-only `isolated_same_provider` session or named
   `live_acceptance_only` evidence; the record names that weaker level plainly,
   and an unavailable configured provider stops rather than downgrades it. The
+  one exception is equally explicit: a standard launch given an installation
+  `--review-pairing` names, per author provider, a preferred reviewer and may
+  allow an `isolated_same_provider` fallback; a real launch probe of the
+  preferred provider before the author and again before the review decides
+  which applies, and the admission and review round record which provider
+  reviewed and why. Without that file nothing changes. The
   selected binding then governs the run and
   its acceptance: a dev-pipeline launch must hand the same reviewer to the
   assurance its core will run, a launch asked for a verdict must be that bound
@@ -194,6 +200,12 @@ Files the user explicitly requested are a separate, user-facing class of output.
   answer: its outstanding obligations are released with a `scope_released` record
   naming the reason and run IDs, after liveness has been checked, so a withdrawn
   task never holds a repository against every later task.
+- A launch typed from a tmux pane records that pane, and the watcher types one
+  line into it when each run of the task ends (`coordinator_wake.py`), so a
+  coordinator waits for the event instead of polling. `task_runner.py
+  wake-sweep` is the model-free safety net an installation runs on a timer: it
+  repeats the wake for a run that is over and was not reported. Children do not
+  inherit the pane.
 - Use `skills/task-runner/scripts/task_engine.py` to ask what a task is and where it stands: `state`, `phases`, `actuality`, `admission`. It is the public surface for anything downstream — a product layer, a transport adapter, another installation — and it composes the modules that already own each decision. Do not import internals out of `task_runner.py` to answer a question this surface answers.
 - The engine owns review publication freshness as well as admission. Adapters
   preserve finding/evidence inputs through preparation; an admitted attempt
