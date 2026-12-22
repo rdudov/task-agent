@@ -878,6 +878,22 @@ def resolve_review_launch_pair(
     return pair
 
 
+def _is_recorded_fallback(
+    pairing: dict[str, Any], selection: dict[str, Any], same_family: bool
+) -> bool:
+    """Whether the author's own provider may review under an installation pairing.
+
+    Only as the configured same-provider fallback, and only when the selection
+    on record holds a failed probe of the preferred reviewer. Launch admission
+    and the acceptance gate both ask this one question.
+    """
+    return (
+        pairing.get("fallback") == ISOLATED_SAME_PROVIDER
+        and same_family
+        and not (selection.get("probe") or {}).get("available", True)
+    )
+
+
 def _paired_review_launch(
     pair: dict[str, Any],
     pairing: dict[str, Any],
@@ -908,10 +924,8 @@ def _paired_review_launch(
         )
         return pair
     fallback_now = (
-        pairing.get("fallback") == ISOLATED_SAME_PROVIDER
-        and reviewer_runner == author_runner
+        _is_recorded_fallback(pairing, selected, reviewer_runner == author_runner)
         and selected.get("reviewer") == RUNNER_TO_PROVIDER.get(author_runner)
-        and not (selected.get("probe") or {}).get("available", True)
     )
     if not fallback_now:
         pair.update(
@@ -2021,11 +2035,7 @@ def independent_review_status(
         # fallback after a failed probe of the preferred one.
         preferred_family = family_of(PROVIDER_TO_RUNNER.get(str(pairing.get("preferred_reviewer"))))
         selection = last.get("review_selection") or {}
-        fallback_round = (
-            pairing.get("fallback") == ISOLATED_SAME_PROVIDER
-            and last_family == author_family
-            and not (selection.get("probe") or {}).get("available", True)
-        )
+        fallback_round = _is_recorded_fallback(pairing, selection, last_family == author_family)
         if last_family != preferred_family and not fallback_round:
             status["satisfied"] = False
             status["reason"] = (
