@@ -1210,13 +1210,11 @@ while anything is unfinished. The answer has two lists: problems, which refuse
 the close and are handed back as the list of what is not done, and waits, which
 are what the task carries on purpose and are never a reason to refuse.
 
-1. Delivered: the registered deliverables pass `deliverables.py`. When the
-   product table names `delivery_check` — a command as a list of strings — the
-   check also runs it with the task directory appended and refuses every file
-   listed in its `{"undelivered": [...]}` answer as having no mail receipt. The
-   installation owns its receipts; a command that cannot run or answers nothing
-   readable is a problem, never a pass. Without `delivery_check` only the files
-   are asked about.
+1. Delivered: the registered deliverables pass `deliverables.py`. Only files
+   registered in the task are asked about. Whether a letter or message reached
+   the person is not asked: a task need not send anything, and whether the
+   person had to receive something and did is judged from the task's own
+   conditions by its reviewer and by whoever closes it, not by a receipt rule.
 2. Released: the Git work is saved and published (above), and for every product
    in the installation's product table whose repository the task wrote, the
    installed version contains the task's HEAD and each listed service is active
