@@ -39,10 +39,20 @@ the released run ids, the state digest each one left behind, and the reason.
 Liveness still comes first, and cancellation never reaches a task whose writer
 cannot be proven absent.
 
+A task closed the way the rules close it holds nothing either. Its acceptance
+is recorded when it is closed -- by the runner's completion decision or by the
+canonical `set-status ... completed`, which has passed the finish check -- and,
+for a task closed before that record existed, read from the same two durable
+facts: the canonical status says `completed`, and the review owner says the
+bound review approved and no author work came after it. Neither fact lives in
+the task's working tree, which the finish check requires to be gone by then;
+re-deriving completion from that tree later refused every closed task whose
+tree had been removed as told.
+
 Whether an outstanding change has been reviewed is not decided here. This module
-reports the outstanding change; the completion owner decides whether the task's
-own gates — contract review verdict, live evidence, policy families — are
-satisfied. Pairing policy belongs to whichever installation defines it.
+reports the outstanding change; the completion and review owners decide whether
+the task's own gates are satisfied. Pairing policy belongs to whichever
+installation defines it.
 """
 
 from __future__ import annotations
@@ -64,7 +74,7 @@ try:
         git_repository_identity,
         recorded_completion_candidate_head,
     )
-    from . import task_phases
+    from . import review_admission, task_phases
 except ImportError:
     from task_completion import completion_ready, task_status
     from task_contract import (
@@ -72,6 +82,7 @@ except ImportError:
         git_repository_identity,
         recorded_completion_candidate_head,
     )
+    import review_admission
     import task_phases
 
 
@@ -85,6 +96,8 @@ COMPLETION_ACCEPTED = "completion_accepted"
 SCOPE_RELEASED = "scope_released"
 
 CANCELLED_STATUS = "cancelled"
+COMPLETED_STATUS = "completed"
+CLOSED_ACCEPTANCE_SOURCE = "task_closed"
 CANCELLED_RELEASE_REASON = "owning_task_cancelled"
 
 LIVE_OVERLAPPING_WRITE = "live_overlapping_write"
@@ -560,6 +573,39 @@ def owner_is_cancelled(task_dir: Path) -> bool:
     return task_status(task_dir) == CANCELLED_STATUS
 
 
+def closed_by_its_owner(task_dir: Path) -> bool:
+    """Whether the task was closed and its own gates accept what it closed.
+
+    For a number that bound a reviewer the answer comes from durable records
+    that outlive the task's working tree: the canonical status owner, and the
+    review owner's rounds and phase history (an approval followed by more author
+    work is not an approval of that work, so a stale `completed` status that
+    survives into a rework run is not a close here). Only a number that bound no
+    reviewer asks the completion owner, which then has no review candidate to
+    measure in a tree.
+    """
+    if task_status(task_dir) != COMPLETED_STATUS:
+        return False
+    review = review_admission.independent_review_status(
+        task_dir, author_phases=task_phases.author_work_entries(task_dir)
+    )
+    if review.get("required"):
+        return bool(review.get("satisfied"))
+    ready, _reason = completion_ready(task_dir)
+    return ready
+
+
+def accept_closed_task(task_dir: Path) -> dict[str, Any] | None:
+    """Record, at close, that the task's own write results are accepted.
+
+    Called by the one command that closes a task after its finish check passed;
+    nothing is recorded unless `closed_by_its_owner` agrees.
+    """
+    if not closed_by_its_owner(task_dir):
+        return None
+    return record_completion_acceptance(task_dir, source=CLOSED_ACCEPTANCE_SOURCE)
+
+
 def _obligation_key(obligation: dict[str, Any]) -> tuple[str, str, str] | None:
     """What identifies one released obligation, or None when it cannot be named.
 
@@ -1017,9 +1063,9 @@ def claim_write_scopes(
 def outstanding_write_results(task_dir: Path) -> list[dict[str, Any]]:
     """Changes this task made to a repository that its own gates have not closed.
 
-    The completion owner is asked, not re-implemented: a task whose durable
-    state authorizes completion has satisfied whatever review its contract
-    requires, and its change is no longer outstanding. A cancelled task is the
+    A task closed by its owner with its bound review approved
+    (`closed_by_its_owner`) owes nothing: that is read from durable records,
+    never re-derived from a working tree the finish check required it to remove. A cancelled task is the
     other terminal answer: its gates will never be asked, so the obligation is
     released with a recorded reason instead of outliving the task that owed it.
     """
@@ -1045,9 +1091,8 @@ def outstanding_write_results(task_dir: Path) -> list[dict[str, Any]]:
             ],
         )
         return []
-    ready, _reason = completion_ready(task_dir)
-    if ready:
-        record_completion_acceptance(task_dir)
+    if closed_by_its_owner(task_dir):
+        record_completion_acceptance(task_dir, source=CLOSED_ACCEPTANCE_SOURCE)
         return []
     historical_head = _historical_completion_head(task_dir)
     if historical_head:
@@ -1155,7 +1200,7 @@ def admission_blockers(
                     ],
                 )
                 continue
-            ready, _reason = completion_ready(task)
+            ready = closed_by_its_owner(task)
             historical_head = None if ready else _historical_completion_head(task)
             if ready or (
                 historical_head
@@ -1164,7 +1209,7 @@ def admission_blockers(
                 record_completion_acceptance(
                     task,
                     source=(
-                        "completion_ready"
+                        CLOSED_ACCEPTANCE_SOURCE
                         if ready
                         else "historical_completion_ready"
                     ),

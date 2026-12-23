@@ -1437,3 +1437,102 @@ class CancelledOwnerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ClosedTaskReleasesRepositoryTests(unittest.TestCase):
+    """A task closed with its bound review approved holds nothing afterwards.
+
+    The finish check requires a task's own worktree to be removed before the
+    close, so the next writer's admission must not need that tree to see that
+    the task closed (task 2046 → 2047 on the installation, 22.12.2026).
+    """
+
+    def _closed_writer(self, root: Path, *, status: str = "completed"):
+        repository = make_repository(root)
+        worktree = root / "wt-first"
+        subprocess.run(
+            ["git", "-C", str(repository), "worktree", "add", "-q", "-b", "rework/first",
+             str(worktree)],
+            check=True,
+        )
+        tasks_root = root / "tasks"
+        tasks_root.mkdir()
+        first = make_task(tasks_root, "0001-first", status=status)
+        second = make_task(tasks_root, "0002-second")
+        write_admission.open_write_scope(first, worktree, "run-a")
+        (worktree / "source.txt").write_text("reviewed\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(worktree), "commit", "-qam", "first"], check=True)
+        write_admission.close_write_scope(first, "run-a", repository=worktree)
+        subprocess.run(
+            ["git", "-C", str(repository), "worktree", "remove", str(worktree)], check=True
+        )
+        # Somebody else's unpublished branch in the same Git directory.
+        subprocess.run(["git", "-C", str(repository), "branch", "rework/other"], check=True)
+        return repository, tasks_root, first, second
+
+    def _blockers(self, repository, tasks_root, second, review):
+        with mock.patch.object(
+            write_admission.review_admission, "independent_review_status",
+            return_value=review,
+        ), mock.patch.object(
+            write_admission, "completion_ready",
+            side_effect=AssertionError("a bound task's tree must not be asked"),
+        ):
+            return write_admission.admission_blockers(
+                tasks_root=tasks_root,
+                repository=repository,
+                requesting_task=second,
+                is_live=lambda task: False,
+            )
+
+    def test_closed_task_with_removed_worktree_admits_the_next_writer(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            repository, tasks_root, first, second = self._closed_writer(Path(raw))
+            blockers = self._blockers(
+                repository, tasks_root, second, {"required": True, "satisfied": True}
+            )
+            self.assertEqual(blockers, [])
+            receipt = write_admission.read_ledger(first)[-1]
+            self.assertEqual(receipt["record"], "completion_accepted")
+            self.assertEqual(receipt["source"], write_admission.CLOSED_ACCEPTANCE_SOURCE)
+            self.assertEqual(receipt["accepted_run_ids"], ["run-a"])
+
+    def test_a_returned_review_still_refuses_the_next_writer(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            repository, tasks_root, _first, second = self._closed_writer(Path(raw))
+            blockers = self._blockers(
+                repository, tasks_root, second, {"required": True, "satisfied": False}
+            )
+            self.assertEqual(
+                [blocker["reason"] for blocker in blockers],
+                [write_admission.UNREVIEWED_OVERLAPPING_WRITE],
+            )
+
+    def test_an_approved_but_unclosed_task_still_refuses_the_next_writer(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            repository, tasks_root, _first, second = self._closed_writer(
+                Path(raw), status="blocked"
+            )
+            blockers = self._blockers(
+                repository, tasks_root, second, {"required": True, "satisfied": True}
+            )
+            self.assertEqual(
+                [blocker["reason"] for blocker in blockers],
+                [write_admission.UNREVIEWED_OVERLAPPING_WRITE],
+            )
+
+    def test_the_close_itself_records_the_acceptance(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            _repository, _tasks_root, first, _second = self._closed_writer(Path(raw))
+            with mock.patch.object(
+                write_admission.review_admission, "independent_review_status",
+                return_value={"required": True, "satisfied": False},
+            ):
+                self.assertIsNone(write_admission.accept_closed_task(first))
+            with mock.patch.object(
+                write_admission.review_admission, "independent_review_status",
+                return_value={"required": True, "satisfied": True},
+            ):
+                receipt = write_admission.accept_closed_task(first)
+            self.assertEqual(receipt["accepted_run_ids"], ["run-a"])
+            self.assertEqual(write_admission.outstanding_write_results(first), [])

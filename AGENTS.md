@@ -193,9 +193,11 @@ Files the user explicitly requested are a separate, user-facing class of output.
   evidence recovers its scope across PID namespaces. A dry run replaces nothing
   and so preserves nothing. A terminal launch failure releases
   its pending launch claim. The fingerprint includes staged and non-ignored
-  untracked content. Successful completion appends the exact write-scope run IDs
-  whose gates closed, so later repository history cannot retroactively invalidate
-  an accepted task while later same-task rework remains a new obligation.
+  untracked content. Successful completion, and the canonical close of a task
+  whose bound reviewer approved, append the exact write-scope run IDs whose gates
+  closed, so later repository history cannot retroactively invalidate an accepted
+  task while later same-task rework remains a new obligation. Admission reads that
+  close from durable records, never from the task's removed working tree.
   Cancelling a task through the canonical status command is the other terminal
   answer: its outstanding obligations are released with a `scope_released` record
   naming the reason and run IDs, after liveness has been checked, so a withdrawn

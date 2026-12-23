@@ -871,6 +871,26 @@ def _retry_completed_workspace_cleanup(task_dir: Path) -> None:
             )
 
 
+def _accept_closed_task(task_dir: Path) -> None:
+    """Record at the close that this task's own repository changes are accepted.
+
+    The next writer's admission reads this record instead of re-deriving the
+    close later from a working tree the finish check has just required gone.
+    """
+    try:
+        write_admission = _runner_module("write_admission")
+        write_admission.accept_closed_task(task_dir)
+    except Exception as exc:
+        timestamp = _dt.datetime.now(_dt.timezone.utc).isoformat()
+        with (task_dir / "trace.md").open("a", encoding="utf-8") as trace:
+            trace.write(f"- {timestamp} Write acceptance at close was not recorded: {exc}\n")
+
+
+def _after_completed(task_dir: Path) -> None:
+    _accept_closed_task(task_dir)
+    _retry_completed_workspace_cleanup(task_dir)
+
+
 def _runner_module(name: str):
     """Load one task-runner module: the source tree beside this file, else the package."""
     scripts = Path(__file__).resolve().parents[2] / "task-runner" / "scripts"
@@ -935,8 +955,10 @@ def cmd_set_status(args: argparse.Namespace) -> int:
         args.slug,
         updates,
         lambda d: f"{d.name}: {args.status}{detail}",
-        _retry_completed_workspace_cleanup
-        if args.status in {"completed", "cancelled"}
+        _after_completed
+        if args.status == "completed"
+        else _retry_completed_workspace_cleanup
+        if args.status == "cancelled"
         else None,
     )
 

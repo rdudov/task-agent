@@ -576,7 +576,13 @@ dev-pipeline projects its own lifecycle events.
 
 When that decision accepts a task that changed a Git repository, write admission
 appends a `completion_accepted` receipt naming the write-scope run IDs covered by
-that completion. A later task advancing the same repository does not
+that completion. `tasks_index.py set-status ... completed` appends the same
+receipt (source `task_closed`) when it closes a task whose bound reviewer
+approved and no author work followed. A later writer's admission reads those
+same two facts for a task closed before its receipt existed; it never re-derives
+completion from the task's working tree, which the finish check has required to
+be removed by then. Only a number that bound no reviewer is still asked of the
+completion owner. A later task advancing the same repository does not
 retroactively stale those accepted scopes; later rework under the original task
 creates new scope IDs and therefore new obligations. Pre-receipt ledgers,
 including a terminal abandoned scope, are backfilled only when task metadata,
@@ -1110,17 +1116,20 @@ set: if that owner cannot list a repository's worktrees, or a path carries a
 Two questions are asked, because they fail in different places. Every working
 tree is asked what it holds that no commit does, since uncommitted bytes exist in
 exactly one directory and a task's own worktree hides them from the checkout it
-was added from. Every distinct history — worktrees share the branches of the
-repository they came from, so it is asked once for all of them — is asked what
-its local refs hold that its remotes do not. The reasons are:
+was added from. Every distinct history is asked what its local refs hold that
+its remotes do not. A checkout of its own answers for every branch of its Git
+directory, once for all worktrees added from it. A linked worktree held without
+that checkout answers only for what it has checked out: the Git directory it
+shares also holds a common base, other tasks' branches and their next rounds,
+which are not this task's work to publish. The reasons are:
 
 - a dirty working tree, naming up to eight uncommitted paths and how many more
   there are — untracked non-ignored files included, because bytes in no Git
   object are the plainest case of work living in one copy;
-- commits no remote off this machine has, naming every local branch (and the
-  detached HEAD) that holds them with its count, not only the checked-out one: a
-  branch nobody has looked at since committing to it is the case this gate exists
-  for;
+- commits no remote off this machine has, naming every local branch the
+  checkout answers for (and the detached HEAD) that holds them with its count,
+  not only the checked-out one: a branch nobody has looked at since committing to
+  it is the case this gate exists for;
 - no remote at all, so nothing committed there can leave this disk;
 - no remote except a directory on this machine, named with the directory it is:
   a push into the clone next door copies the work from one place on the disk to

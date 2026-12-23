@@ -217,6 +217,28 @@ class SavedAndPublishedTests(unittest.TestCase):
         self.assertIn("1 commit on branch task/side", problems[0])
         self.assertIn("no remote off this machine has", problems[0])
 
+    def test_a_linked_worktree_answers_only_for_its_own_branch(self) -> None:
+        # The shared Git directory also holds a common base and the next task's
+        # branch, neither of which this task made (task 2046, 22.12.2026).
+        git(self.project, "checkout", "-b", "rework/base")
+        commit(self.project, "base.txt", "shared base")
+        git(self.project, "branch", "rework/next")
+        git(self.project, "checkout", "main")
+        worktree = self.root / "project-700"
+        git(self.project, "worktree", "add", "-b", "rework/700", str(worktree))
+        commit(worktree, "work.txt", "this task's own work")
+        self._grant(worktree)
+
+        problems = git_publication.publication_problems(self.task)
+
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("1 commit on branch rework/700", problems[0])
+        self.assertNotIn("rework/base", problems[0])
+        self.assertNotIn("rework/next", problems[0])
+
+        git(worktree, "push", "-u", "origin", "rework/700")
+        self.assertEqual(git_publication.publication_problems(self.task), [])
+
     def test_every_unpublished_branch_is_named_in_one_refusal(self) -> None:
         self._grant(self.project)
         commit(self.project, "first.txt", "first")

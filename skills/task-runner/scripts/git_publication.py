@@ -251,27 +251,41 @@ def _remote_commits(repository: Path) -> tuple[list[str], int, str | None]:
     return known, len(reported) - len(known), None
 
 
-def _local_history(repository: Path) -> list[tuple[str, str]]:
-    """Every local ref that can hold commits, named the way a person names it.
+def _is_linked_worktree(repository: Path) -> bool:
+    """Whether this checkout was added to a Git directory that others share."""
+    own = _git(repository, "rev-parse", "--absolute-git-dir")
+    if own.returncode or not own.stdout.strip():
+        return False
+    return str(Path(own.stdout.strip()).resolve()) != _shared_history(repository)
 
-    Every branch, not only the checked-out one: a branch nobody has checked out
-    since committing to it is exactly the case this gate exists for.
+
+def _local_history(repository: Path) -> list[tuple[str, str]]:
+    """The local refs this checkout answers for, named the way a person names it.
+
+    In a repository of its own, every branch, not only the checked-out one: a
+    branch nobody has checked out since committing to it is exactly the case
+    this gate exists for. A linked worktree shares its Git directory's branches
+    with the main checkout and every other worktree -- another task's branch, a
+    common base -- so it answers only for what it has checked out.
     """
     history: list[tuple[str, str]] = []
-    branches = _git(
-        repository, "for-each-ref", "--format=%(objectname) %(refname:short)", "refs/heads"
-    )
-    for line in branches.stdout.splitlines():
-        object_id, _space, branch = line.partition(" ")
-        if object_id.strip() and branch.strip():
-            history.append((f"branch {branch.strip()}", object_id.strip()))
-
     head = _git(repository, "rev-parse", "--verify", "HEAD")
-    if head.returncode:
-        # An unborn HEAD has no commits of its own to publish.
-        return history
-    commit = head.stdout.strip()
-    if _git(repository, "symbolic-ref", "--quiet", "HEAD").returncode:
+    commit = head.stdout.strip() if not head.returncode else ""
+    current = _git(repository, "symbolic-ref", "--quiet", "--short", "HEAD")
+    if _is_linked_worktree(repository):
+        if commit and not current.returncode:
+            history.append((f"branch {current.stdout.strip()}", commit))
+    else:
+        branches = _git(
+            repository, "for-each-ref", "--format=%(objectname) %(refname:short)", "refs/heads"
+        )
+        for line in branches.stdout.splitlines():
+            object_id, _space, branch = line.partition(" ")
+            if object_id.strip() and branch.strip():
+                history.append((f"branch {branch.strip()}", object_id.strip()))
+
+    # An unborn HEAD has no commits of its own to publish.
+    if commit and current.returncode:
         history.append((f"detached HEAD {commit[:12]}", commit))
     return history
 
@@ -495,20 +509,26 @@ def publication_problems(
     )
 
     judged: set[str] = set()
-    for repository in repositories:
+    # A checkout of its own answers for every branch of its Git directory, so it
+    # is judged first and a linked worktree of the same directory adds nothing;
+    # a linked worktree alone answers only for what it has checked out.
+    for repository in sorted(repositories, key=_is_linked_worktree):
         history = _shared_history(repository)
+        linked = _is_linked_worktree(repository)
         held = deferred.get(repository, set())
         if repository in deferred and held is None:
             # The person took responsibility for this repository, and a worktree
             # sharing its branches is the same decision.
-            judged.add(history)
+            if not linked:
+                judged.add(history)
             continue
         unsaved = _unsaved_work(repository)
         if unsaved is not None:
             problems.append(unsaved)
         if history in judged:
             continue
-        judged.add(history)
+        if not linked:
+            judged.add(history)
         unpublished = _unpublished_history(repository, frozenset(held or ()))
         if unpublished is not None:
             problems.append(unpublished)
