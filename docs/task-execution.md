@@ -17,9 +17,13 @@ coordinators and reviewers, the dev-pipeline owner and the bounded completion
 reviewer. Check the original request, baseline and user impact before choosing
 a repair. For example, a forced timing change can reveal a real regression
 without establishing how often it happens. Recheck the everyday workflow
-alongside the reported case. A rare duplicate charge to a person still warrants
-repair; a repeated model call inside the task's budget is a cost, not such a
-failure. Nobody is asked to prove the absence of an event that leaves no
+alongside the reported case. A rare failure still warrants repair when it
+loses or leaks data, loses access, charges a person's money, places an
+unintended trade or leaves an open position unprotected; a repeated model call
+inside the task's budget is a cost, not such a failure. Defensive code added
+just in case — a lock in a single-threaded client, a retry or fallback with no
+observed failure, a compatibility layer nobody asked for — is itself a reason
+for rework unless a concurrent or external threat is demonstrated. Nobody is asked to prove the absence of an event that leaves no
 observable sign: the facts at hand are checked, and a concrete discrepancy stops
 the work. The delay spent on proof is weighed as a cost too.
 If the premise is wrong, provide evidence through the existing review path.
