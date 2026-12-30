@@ -2124,6 +2124,38 @@ class AcceptanceIsBoundToTheReviewTests(unittest.TestCase):
             },
         )
 
+    def test_live_acceptance_closes_a_gated_contract_on_its_scenarios(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            task = self._task(Path(raw))
+            (task / "task_contract.json").write_text(json.dumps({
+                "version": 1,
+                "completion_policy": {"require_review_verdict": True},
+                "review_verdict": {"path": "findings.md",
+                                   "allowed": ["approved", "rework"]},
+            }), encoding="utf-8")
+            _launch(
+                task,
+                workflow="standard",
+                author_runner="claude",
+                access_grant=WRITE_GRANT,
+                contract=UNGATED,
+                assurance=LIVE_ONLY_ASSURANCE,
+                which=_installed("claude"),
+                configured_resolver=_installed("claude"),
+            )
+            task_phases.record_phase(task, "implementation")
+            task_runner.write_json(task_runner.status_path(task), {"state": "completed"})
+            waiting, waiting_reason = task_completion.completion_ready(
+                task, workflow="standard")
+            (task / "verification.md").write_text(
+                "# Verification\n\n## real_user_path\n\n- Result: **OK**\n",
+                encoding="utf-8")
+            ready, reason = task_completion.completion_ready(task, workflow="standard")
+        self.assertFalse(waiting)
+        self.assertIn("real_user_path", waiting_reason)
+        self.assertNotIn("Verdict", waiting_reason)
+        self.assertTrue(ready, reason)
+
     def test_an_earlier_completion_gate_does_not_hide_the_next_review_owner(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             task = self._task(Path(raw))

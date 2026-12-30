@@ -277,7 +277,9 @@ the historical Codex↔Claude cross-provider pairing remains mandatory. Explicit
 provider; explicit `live_acceptance_only` requires every named live scenario and
 records no model verdict. Its author's generated prompt names those scenarios and
 says that no reviewer follows, so the author checks its own work, records each
-scenario in `verification.md`, and finishes `completed`. An installation can use
+scenario in `verification.md`, and finishes `completed`. Completion then waits
+for those scenarios instead of a contract's `require_review_verdict` line, which
+only a model reviewer could honestly write. An installation can use
 this to spend independent review only on work whose failure is costly. A missing configured provider stops without fallback.
 Task Agent refuses Cursor as a reviewer under every strategy, even if the
 provider-neutral installation contract names it. A same-provider review is

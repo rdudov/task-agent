@@ -407,7 +407,21 @@ def completion_ready(
             owner=evidence_owner,
         )
 
-    verdict_problems = unsatisfied_review_verdict(contract, task_dir)
+    # Under `live_acceptance_only` no model reviewer exists to write the verdict
+    # line a gated contract asks for; the configured live scenarios below take
+    # its place, so requiring that line would leave only self-approval.
+    binding = review_admission.bound_author_admission(task_dir)
+    pair = binding.get("pair") if isinstance(binding, dict) else {}
+    strategy = (
+        binding.get("assurance_strategy") if isinstance(binding, dict) else None
+    ) or (pair.get("assurance_strategy") if isinstance(pair, dict) else None)
+    live_only_standard = (
+        strategy == review_admission.LIVE_ACCEPTANCE_ONLY
+        and completion_workflow(task_dir, workflow) == "standard"
+    )
+    verdict_problems = (
+        [] if live_only_standard else unsatisfied_review_verdict(contract, task_dir)
+    )
     if verdict_problems:
         return False, completion_failure(
             f"required review verdict is not established: {'; '.join(verdict_problems)}",
@@ -433,14 +447,7 @@ def completion_ready(
     # it emits completion. A standard launch has no such core lifecycle, so the
     # same installation strategy is closed from the task's ordinary append-only
     # verification evidence instead of being treated as "no review required".
-    binding = review_admission.bound_author_admission(task_dir)
-    pair = binding.get("pair") if isinstance(binding, dict) else {}
-    strategy = (
-        binding.get("assurance_strategy") if isinstance(binding, dict) else None
-    ) or (pair.get("assurance_strategy") if isinstance(pair, dict) else None)
-    if strategy == review_admission.LIVE_ACCEPTANCE_ONLY and completion_workflow(
-        task_dir, workflow
-    ) == "standard":
+    if live_only_standard:
         scenarios = pair.get("live_scenarios") if isinstance(pair, dict) else []
         missing = [
             str(scenario)

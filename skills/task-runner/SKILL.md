@@ -699,7 +699,8 @@ provider; `isolated_same_provider` binds the configured author provider but only
 through the review command's fresh read-only session; `live_acceptance_only`
 binds its named live scenarios and records that no model verdict exists; the
 author's prompt then names those scenarios and tells it to finish without a
-reviewer handoff. The
+reviewer handoff, and standard completion accepts those scenarios in place of a
+contract's `require_review_verdict` line. The
 public contract is provider-neutral, but Task Agent's admission policy still
 refuses Cursor as a reviewer under every strategy.
 An unavailable configured provider refuses without fallback.
