@@ -592,6 +592,8 @@ Role: independent reviewer.
   other work also use is not: register your own Git worktree of it below
   `{task_dir}`, do the work there, and commit and push from it.
 """
+    if not require_review_verdict and statement_review_packet is None:
+        role += live_acceptance_instruction(task_dir, review_admission_record)
     return f"""You are the child execution agent for task directory: {task_dir}
 {role}
 {DATA_RETENTION_AUTHORITY}
@@ -675,6 +677,29 @@ While working:
 
 Before finishing:
 {finishing_steps}
+"""
+
+
+def live_acceptance_instruction(task_dir: Path, admission: dict | None) -> str:
+    """Tell an author admitted without a model reviewer what closes its work.
+
+    Under `live_acceptance_only` no reviewer follows the author, and completion
+    waits for each configured live scenario in `verification.md`. Those names
+    live in the admission, not in the task, so the prompt is where the author
+    learns them.
+    """
+    pair = (admission or {}).get("pair")
+    if not isinstance(pair, dict):
+        return ""
+    if pair.get("assurance_strategy") != review_admission.LIVE_ACCEPTANCE_ONLY:
+        return ""
+    scenarios = ", ".join(f"`{name}`" for name in pair.get("live_scenarios") or [])
+    return f"""\
+- No model reviewer follows this run: its assurance is `live_acceptance_only`.
+  Check your own work, run the tests, and check the result where it actually
+  runs. Record each live scenario ({scenarios}) with
+  `skills/task-artifacts/scripts/record_verification.sh {task_dir} <id> "<result>"`,
+  saying what you checked. Finish with `completed`; there is no reviewer handoff.
 """
 
 

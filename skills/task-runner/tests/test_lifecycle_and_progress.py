@@ -355,6 +355,25 @@ class ChildPromptContractTests(unittest.TestCase):
         self.assertIn("records `completed` does not need to predict", prompt)
         self.assertIn("validates the declaration against the review ledger", prompt)
 
+    def test_live_acceptance_author_is_told_its_scenarios_and_no_handoff(self) -> None:
+        live = {"pair": {"assurance_strategy": "live_acceptance_only",
+                         "live_scenarios": ["self_check"]}}
+        reviewed = {"pair": {"assurance_strategy": "isolated_same_provider"}}
+        with tempfile.TemporaryDirectory() as tmp:
+            task_dir = Path(tmp) / "001-example"
+            task_dir.mkdir()
+            prompt = task_runner.build_child_prompt(
+                task_dir, repository=Path(tmp), review_admission_record=live)
+            repo_less = task_runner.build_child_prompt(
+                task_dir, review_admission_record=live)
+            ordinary = task_runner.build_child_prompt(
+                task_dir, repository=Path(tmp), review_admission_record=reviewed)
+        for text in (prompt, repo_less):
+            self.assertIn("No model reviewer follows this run", text)
+            self.assertIn("`self_check`", text)
+            self.assertIn("record_verification.sh", text)
+        self.assertNotIn("No model reviewer follows this run", ordinary)
+
     def test_review_prompt_names_role_subject_author_repository_and_verdict(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             task_dir = Path(tmp) / "001-review"
