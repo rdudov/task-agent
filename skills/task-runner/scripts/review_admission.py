@@ -1837,6 +1837,49 @@ def pre_model_review_recovery(task_dir: Path, proof_path: Path) -> dict:
             "path": str(proof_path.resolve()), "failed_attempt": attempt}
 
 
+def lost_review_candidate(task_dir: Path, run_id: str, action: dict) -> dict:
+    """Bind an explicit retry to the current lost technical review and its subject."""
+    try:
+        from . import review_progress, run_facts
+    except ImportError:
+        import review_progress
+        import run_facts
+
+    meta = _read_json(task_dir / ".runner/runner.json")
+    if not run_id or meta.get("run_id") != run_id:
+        raise ValueError("the run id does not name the current run")
+    before = review_progress.latest_snapshot(task_dir)
+    attempt = before.get("attempt") if before else None
+    admission = meta.get("review_admission")
+    if (not attempt or not isinstance(admission, dict) or attempt != admission.get("admission_id")
+            or attempt != recorded_admission(task_dir).get("admission_id")
+            or admission.get("decision") != "admitted_review"
+            or meta.get("workflow") != "standard" or meta.get("review_kind") != "technical"):
+        raise ValueError("the run is not the current admitted technical review attempt")
+    if (action["action"] != "stop_review_infrastructure"
+            or action.get("changed_basis") or action.get("infrastructure_obligation")
+            or any(row.get("review_attempt") == attempt for row in review_rounds(task_dir))):
+        raise ValueError("recovery requires an unchanged candidate without a round or protocol obligation for this attempt")
+    fact = run_facts.current_fact(task_dir, meta)
+    if (not meta.get("pid_namespace") or meta.get("finished_at") or meta.get("exit_code") is not None
+            or not fact or fact["kind"] != "run_supervision_lost"
+            or fact["role"] != "reviewer" or fact["grants_write"] is not False):
+        raise ValueError("loss of both recorded read-only review processes is not established")
+    proofs = before.get("evidence")
+    author = before.get("author")
+    if not isinstance(proofs, dict) or not isinstance(author, dict) or "source_basis" not in before:
+        raise ValueError("the lost review has no complete candidate snapshot")
+    candidate = review_progress.snapshot(task_dir, author_target_repositories(task_dir), include_evidence=True)
+    if (any(before.get(key) != candidate[key] for key in review_progress.SUBJECT_FIELDS)
+            or before["source_basis"] != candidate["source_basis"]
+            or any(review_progress.evidence_hash(task_dir, path) != digest
+                   for path, digest in proofs.items())):
+        raise ValueError("the lost review's subject or bound evidence has changed")
+    candidate["author"] = author
+    candidate["lost_review_recovery"] = {"event_id": fact["event_id"], "lost_attempt": attempt}
+    return candidate
+
+
 def record_review_round(
     task_dir: Path,
     *,

@@ -1514,3 +1514,21 @@ retry appends a new attempt snapshot even while the phase remains review; the ol
 failure and every accepted round remain. Reusing proof naming the earlier attempt
 then refuses. Normal review/author/no-progress actions are unchanged. Publication
 failures, model-started reviews and author rework cannot use this recovery.
+
+### Explicit recovery after losing a technical review's supervisor
+
+Use the public engine's `facts TASK` to identify a current `run_supervision_lost`
+event for a standard read-only technical review. From its PID namespace, run
+`review TASK --recover-lost-review RUN_ID --dry-run` with that event's `run_id`.
+After checking the preview, remove `--dry-run` to authorize one fresh run through
+the bound reviewer and the installation's usual pairing and model policy.
+
+The launcher checks the current run and admission, loss of both recorded kernel
+process identities, the unchanged subject and previously bound proof bytes, and
+the absence of a round or protocol obligation for the attempt. The fresh attempt
+retains the author's recorded outcome and links to the archived loss. The loss
+keeps its unknown exit status and any observed publication. Only the fresh
+process can add a round through ordinary finalization. A preview consumes
+nothing. An old run id, a live or invisible process, or changed subject refuses
+recovery. There is no automatic retry. The pre-model recovery command continues
+to cover proven failures before model launch.

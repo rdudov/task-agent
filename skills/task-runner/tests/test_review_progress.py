@@ -548,3 +548,143 @@ if not (task / "preflight-restored").exists():
     assert review.review_rounds(task)[0]["decision"] == "approved"
     assert candidate["pre_model_recovery"]["failed_attempt"] == proof["attempt"]
     assert json.loads((task / ".runner/runner.json").read_text())["access_grant"]["sandbox_mode"] == "read-only"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="requires Linux process identities")
+@pytest.mark.parametrize("verdict", ["approved", "rework"])
+def test_lost_review_recovery_real_launcher(tmp_path, verdict):
+    """Lose two real launcher-owned processes after publication, then retry once."""
+    import signal
+    import subprocess
+    import time
+
+    import run_facts
+    import task_contract
+
+    task = setup_task(tmp_path, waiting=verdict == "approved")
+    task_runner.require_review_verdict_contract(task)
+    contract_path = task / "task_contract.json"
+    contract = json.loads(contract_path.read_text())
+    contract["required_live_evidence"] = [{"id": "installed-check", "description": "Check the installed path"}]
+    put(task, "task_contract.json", contract)
+    put(task, "live-evidence/author.json", {"result": "original"})
+    begin_review(task, "previous-reviewed-attempt")
+    publication(task)
+    previous_round = task_runner.record_standard_review_round(task, "codex")
+    assert previous_round is not None
+    task_phases.record_phase(task, "rework")
+    put(task, "deliverables/result.png", "candidate after rework")
+    binary = tmp_path / "bin" / "codex"
+    binary.parent.mkdir()
+    binary.write_text("#!" + sys.executable + "\n" + '''
+import json, os, sys, time
+from pathlib import Path
+task = Path(os.environ["REVIEW_TEST_TASK"])
+assert Path(sys.argv[sys.argv.index("-C") + 1]) == task
+verdict = os.environ.get("REVIEW_TEST_OUTPUT")
+if verdict is None:
+    (task / "findings.md").write_text("Lost reviewer notes\\nVerdict: approved\\n")
+    (task / "review-findings.json").write_text('{"schema_version":1,"round":2,"decision":"approved","findings":[]}')
+    (task / "published").touch()
+    time.sleep(30)
+else:
+    assert not (task / "review-findings.json").exists()
+    assert "Verdict:" not in (task / "findings.md").read_text()
+    findings = [{"id": "F1", "summary": "Missing proof"}] if verdict == "rework" else []
+    (task / "review-findings.json").write_text(json.dumps(
+        {"schema_version": 1, "round": 2, "decision": verdict, "findings": findings}))
+    with (task / "findings.md").open("a") as out:
+        out.write("Verdict: " + verdict + "\\n")
+    (task / "status.json").write_text('{"state":"completed"}')
+''')
+    binary.chmod(0o755)
+    env = {**os.environ, "PATH": str(binary.parent), "TASK_AGENT_ROOT": str(tmp_path),
+           "TASKS_INDEX_ROOT": str(tmp_path), "REVIEW_TEST_TASK": str(task)}
+    for key in ("TMUX", "TMUX_PANE", "TASK_AGENT_WAKE", "REVIEW_TEST_OUTPUT"):
+        env.pop(key, None)
+    command = [sys.executable, str(Path(task_runner.__file__)), "review", str(task),
+               "--memory-limit", "none"]
+    meta_path = task / ".runner/runner.json"
+
+    def cli(*args, output=None):
+        run_env = {**env, "REVIEW_TEST_OUTPUT": output} if output is not None else env
+        return subprocess.run(command + list(args), env=run_env, capture_output=True, text=True, timeout=15)
+
+    def wait_for(condition):
+        deadline = time.monotonic() + 8
+        while not condition():
+            assert time.monotonic() < deadline, "timed out waiting for fixture"
+            time.sleep(0.02)
+
+    def refuse(message, *args):
+        result = cli(*args, "--dry-run")
+        assert result.returncode != 0 and message in result.stderr, result.stdout + result.stderr
+
+    first = cli()
+    assert first.returncode == 0, first.stdout + first.stderr
+    meta = json.loads(meta_path.read_text())
+    old_attempt = meta["review_admission"]["admission_id"]
+    old_candidate = review_progress.latest_snapshot(task)
+    recover = ("--recover-lost-review", meta["run_id"])
+    process_keys = (("watcher_pid", "watcher_process_identity"), ("pid", "process_identity"))
+    try:
+        wait_for((task / "published").exists)
+        assert review.review_rounds(task) == [previous_round]
+        refuse("still running under the recorded kernel identity", *recover)
+    finally:
+        for pid_key, identity_key in process_keys:
+            if task_runner.process_is_live(meta[pid_key], meta[identity_key]):
+                os.kill(meta[pid_key], signal.SIGKILL)
+
+    def lost_fact():
+        return run_facts.current_fact(task, meta)
+
+    wait_for(lost_fact)
+    loss = lost_fact()
+    assert loss["kind"] == "run_supervision_lost"
+    assert loss["exit_code"] is None and loss["finished_at"] is None
+    assert loss["published_verdict"] == "approved"
+    refuse("stop_review_infrastructure")
+    refuse("does not name the current run", recover[0], "stale-run")
+    put(task, ".runner/runner.json", {**meta, "pid_namespace": "pid:[foreign]"})
+    refuse("different PID namespace", *recover)
+    put(task, ".runner/runner.json", {**meta, "watcher_process_identity": None})
+    refuse("loss of both recorded", *recover)
+    put(task, ".runner/runner.json", meta)
+    for relative, content in (
+        ("deliverables/result.png", "changed delivery"),
+        ("live-evidence/author.json", '{"result":"changed proof"}'),
+        ("task_lifecycle.json", '{"run_generation":2}'),
+    ):
+        path = task / relative
+        original = path.read_bytes()
+        path.write_text(content)
+        refuse("Lost review recovery refused", *recover)
+        path.write_bytes(original)
+    before = {path: path.read_bytes() for path in task.rglob("*") if path.is_file()}
+    prepared = cli(*recover, "--dry-run")
+    assert prepared.returncode == 0, prepared.stdout + prepared.stderr
+    assert before == {path: path.read_bytes() for path in task.rglob("*") if path.is_file()}
+    assert review.review_rounds(task) == [previous_round]
+    result = cli(*recover, "--foreground", output=verdict)
+    current = json.loads(meta_path.read_text())
+    assert current["run_id"] != meta["run_id"] and current["exit_code"] == 0, result.stdout + result.stderr
+    assert current["access_grant"]["sandbox_mode"] == "read-only"
+    assert current["runner"] == meta["runner"] == "codex"
+    candidate = review_progress.latest_snapshot(task)
+    assert candidate["attempt"] != old_attempt
+    assert candidate["lost_review_recovery"] == {"event_id": loss["event_id"], "lost_attempt": old_attempt}
+    assert candidate["author"] == old_candidate["author"]
+    assert (task / "completion-answer.txt").read_bytes() == before[task / "completion-answer.txt"]
+    assert (task / "task_contract.json").read_bytes() == before[task / "task_contract.json"]
+    archive = [json.loads(line) for line in (task / run_facts.TERMINALS).read_text().splitlines()]
+    assert [row for row in archive if row["run_id"] == meta["run_id"]] == [loss]
+    rounds = review.review_rounds(task)
+    assert rounds[0] == previous_round
+    assert [(row["review_attempt"], row["decision"]) for row in rounds[1:]] == [(candidate["attempt"], verdict)]
+    assert review.independent_review_status(task)["satisfied"] is (verdict == "approved")
+    assert review.standard_review_action(task)["action"] == ("wait_user" if verdict == "approved" else "rework")
+    assert task_contract.unsatisfied_live_evidence_items(contract, "") == [
+        (contract["required_live_evidence"][0], None)
+    ]
+    refuse("does not name the current run", *recover)

@@ -141,9 +141,11 @@ def latest_snapshot(task_dir: Path, phases: dict | None = None) -> dict | None:
     return value if isinstance(value, dict) else None
 
 
+SUBJECT_FIELDS = ("files", "repositories", "requirements", "contract", "user_input")
+
+
 def changes(task_dir: Path, before: dict, current: dict, last_round: dict) -> list[str]:
-    changed = [key for key in ("files", "repositories", "requirements", "contract", "user_input")
-               if before.get(key) != current.get(key)]
+    changed = [key for key in SUBJECT_FIELDS if before.get(key) != current.get(key)]
     try:
         publication = read_object(task_dir / "review-findings.json")
         findings = publication.get("findings", [])

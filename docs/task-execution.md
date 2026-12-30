@@ -850,3 +850,14 @@ Absent explicit recovery, unchanged infrastructure failures still stop. A valid
 substantive review, protocol failure or publication is never eligible. This keeps
 the no-progress protection while permitting a deliberate retry of a review that
 never reached its model. Dry runs validate but append no attempt.
+
+### Recovering a technical review after supervision loss
+
+An operator can authorize one fresh standard technical review of the unchanged
+subject by naming the current lost run. The same admission and ownership lock
+apply. The lifecycle archives the observed loss with unknown exit status and
+keeps any published verdict as unfinished evidence. The new review phase links
+to that loss and carries the saved author outcome. Its reviewer is bound and
+read-only, and its own successful finalization is what records a round. The
+task's remaining acceptance gates continue to apply. See the task-runner skill
+for the command and refusal conditions.

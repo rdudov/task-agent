@@ -2642,27 +2642,35 @@ def cmd_start(args: argparse.Namespace) -> None:
         }
 
     if args.workflow == "standard" and review_kind == "technical":
+        try:
+            from . import review_progress
+        except ImportError:
+            import review_progress
         next_action = review_admission.standard_review_action(task_dir)
         recovery = None
         recovery_path = getattr(args, "recover_pre_model_failure", None)
+        lost_run = getattr(args, "recover_lost_review", None)
         if recovery_path:
             try:
                 recovery = review_admission.pre_model_review_recovery(task_dir, Path(recovery_path))
             except (OSError, ValueError) as exc:
                 ownership_lock.close()
                 raise SystemExit(f"Pre-model review recovery refused: {exc}") from None
-        if recovery is None and next_action["action"] in {
+        if recovery is None and lost_run is None and next_action["action"] in {
             "rework", "wait_user", "stop_no_progress", "stop_review_infrastructure", "stop_invalid_candidate"
         }:
             ownership_lock.close()
             raise SystemExit("Automatic review stopped: " + json.dumps(next_action, sort_keys=True))
-        if committing:
+        if lost_run is not None:
             try:
-                from . import review_progress
-            except ImportError:
-                import review_progress
+                candidate = review_admission.lost_review_candidate(task_dir, lost_run, next_action)
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+                ownership_lock.close()
+                raise SystemExit(f"Lost review recovery refused: {exc}") from None
+        elif committing:
             candidate = review_progress.snapshot(
                 task_dir, review_admission.author_target_repositories(task_dir), include_evidence=True)
+        if committing:
             candidate["attempt"] = review_record["admission_id"]
             if recovery is not None:
                 candidate["pre_model_recovery"] = recovery
@@ -4470,9 +4478,14 @@ def parse_args() -> argparse.Namespace:
     )
     review_parser.add_argument("task_dir", help="Task directory path.")
     review_parser.add_argument("--model", help="Optional reviewer model override.")
-    review_parser.add_argument(
+    review_recovery = review_parser.add_mutually_exclusive_group()
+    review_recovery.add_argument(
         "--recover-pre-model-failure", metavar="PROOF_JSON",
         help="Explicit operator-attested retry of a terminal pre-model failure; preserves candidate and history.",
+    )
+    review_recovery.add_argument(
+        "--recover-lost-review", metavar="RUN_ID",
+        help="Explicit retry for the current technical review with proven supervision loss.",
     )
     review_parser.add_argument("--application", help="Versioned installation adapter.")
     review_parser.add_argument("--destination", help="Opaque delivery destination.")
