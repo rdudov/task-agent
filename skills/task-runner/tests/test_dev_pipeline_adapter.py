@@ -1053,6 +1053,44 @@ class PhaseProjectionTests(unittest.TestCase):
         self.assertEqual(status["phase"], "blocked")
         self.assertIn("reviewer runtime is unavailable", status["current_step"])
 
+    @requires_review_events
+    def test_a_reviewer_blocked_decision_waits_without_a_defect_number(self) -> None:
+        task_dir = make_task(self.tmp)
+        projector = dev_pipeline_adapter.TaskArtifactProjector(task_dir)
+        projector.consume(event("attempt_started", 1, ATTEMPT_STARTED))
+        projector.consume(
+            event(
+                "review_waiting",
+                2,
+                {
+                    "strategy": "cross_provider",
+                    "review_provider": "codex",
+                    "decision": "blocked",
+                    "reason": "Reviewer requires an external decision before assurance can advance",
+                },
+            )
+        )
+        status = status_of(task_dir)
+        self.assertEqual(status["state"], "blocked")
+        self.assertIn("external decision", status["current_step"])
+        self.assertFalse((task_dir / "reviews/infrastructure-obligations.jsonl").exists())
+
+    @requires_review_events
+    def test_an_unavailable_reviewer_still_files_a_defect(self) -> None:
+        task_dir = make_task(self.tmp)
+        projector = dev_pipeline_adapter.TaskArtifactProjector(task_dir)
+        projector.consume(event("attempt_started", 1, ATTEMPT_STARTED))
+        projector.consume(
+            event(
+                "review_waiting",
+                2,
+                {"strategy": "cross_provider", "review_provider": "codex",
+                 "reason": "reviewer runtime is unavailable"},
+            )
+        )
+        ledger = task_dir / "reviews/infrastructure-obligations.jsonl"
+        self.assertEqual(len(ledger.read_text(encoding="utf-8").splitlines()), 1)
+
     def test_a_machinery_event_does_not_move_the_phase(self) -> None:
         task_dir = make_task(self.tmp)
         projector = dev_pipeline_adapter.TaskArtifactProjector(task_dir)

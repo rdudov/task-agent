@@ -62,15 +62,22 @@ def finding_evidence(task_dir: Path, findings: list) -> dict[str, dict[str, str 
     The reviewer or subsequent author names paths against that finding id.
     Baseline hashes ensure that adding a mapping to an unchanged old proof
     cannot qualify. New structured proof uses the existing evidence selector.
+    A path that cannot be bound (outside evidence/ or live-evidence/, escaping
+    the task, a symlink, not a file) is dropped: the finding itself stands, it
+    only gains no evidence-only basis for another review.
     """
     result = {}
     for finding in findings:
         if not isinstance(finding, dict) or not isinstance(finding.get("id"), str):
             continue
         paths = finding.get("evidence", [])
-        if not isinstance(paths, list) or any(not isinstance(p, str) for p in paths):
-            raise ValueError("finding evidence must be an array of task-relative paths")
-        result[finding["id"].strip()] = {p: evidence_hash(task_dir, p) for p in paths}
+        bound = {}
+        for path in paths if isinstance(paths, list) else []:
+            try:
+                bound[path] = evidence_hash(task_dir, path)
+            except (TypeError, ValueError):
+                continue
+        result[finding["id"].strip()] = bound
     return result
 
 

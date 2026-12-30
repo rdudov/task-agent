@@ -565,11 +565,12 @@ Role: independent reviewer.
   and never replace completion-answer.txt.
 - Publish review-findings.json before the canonical verdict: schema_version 1,
   integer round equal to the next reviews/rounds.jsonl round, matching decision,
-  and findings as objects with non-empty id (up to 32 characters) and summary
-  (up to 240). Rework requires 1–20 findings; approval has none. For a finding
+  and findings as objects with a short unique non-empty id and a non-empty
+  summary. Rework requires 1–20 findings; approval has none. For a finding
   requiring new proof, name its exact task-relative evidence paths in an optional
-  evidence array (inside evidence/ or live-evidence/). Changed bytes at those
-  paths are the only evidence-only basis for another review of that finding.
+  evidence array (inside evidence/ or live-evidence/; other paths are ignored).
+  Changed bytes at those paths are the only evidence-only basis for another
+  review of that finding.
 - Treat the subject and target repository as read-only. Writes are limited to this
   review task's own artifacts.
 """

@@ -1452,16 +1452,19 @@ transport/explicit checker caller's policy.
 
 Standard rework requires `review-findings.json`: schema_version 1, integer round
 for the next accepted round, matching decision `rework`, and 1–20 findings with
-unique non-empty id (up to 32 characters) and summary (up to 240). Approval uses
-no findings. The runner validates before any append to reviews/rounds.jsonl,
+unique non-empty id and non-empty summary; their length is never a refusal.
+Approval uses no findings. The runner validates before any append to reviews/rounds.jsonl,
 independent of transport settings. Generic dev-pipeline decision artifacts keep
 their own envelope/finding schema; only the common non-empty rework invariant
 is shared. A malformed decision creates no valid round and never returns work
 to the author. Its infrastructure obligation uses the existing task-number and
-idempotence owner; the task preserves its files and answer.
+idempotence owner; the task preserves its files and answer. A dev-pipeline
+reviewer's own `blocked` decision (it asks for an external decision) is a verdict
+the task waits on, not a machinery defect, and files no separate number.
 
 For a finding requiring proof, `evidence` contains task-relative paths inside
-evidence/ or live-evidence/. A reviewer can name expected paths and the accepted
+evidence/ or live-evidence/. Any other path, or an unsafe one, is ignored as a
+binding; the finding and its round still stand. A reviewer can name expected paths and the accepted
 round binds their hashes, including absent expected files. At the review boundary
 the engine also hashes the canonical current structured proof set selected by
 completion_review_evidence, once. During rework the author may add proof paths to

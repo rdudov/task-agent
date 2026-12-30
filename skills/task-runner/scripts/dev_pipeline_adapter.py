@@ -710,6 +710,10 @@ class TaskArtifactProjector:
         """
         if event["kind"] not in REVIEW_UNAVAILABLE_KINDS:
             return None
+        if event["payload"].get("decision") == "blocked":
+            # The reviewer ran and decided: the work waits for an external
+            # decision. That is a verdict, not broken machinery.
+            return None
         entry = review_admission.record_infrastructure_obligation(
             self.task_dir,
             event_id=event["event_id"],

@@ -79,6 +79,49 @@ def test_invalid_rework_never_appends_and_never_returns_author(tmp_path, payload
     assert len(review.infrastructure_obligations(task)) == 1
 
 
+@pytest.mark.parametrize("finding", [
+    {"id": "F-" + "long-reviewer-identity" * 3, "summary": "Missing proof"},
+    {"id": "F1", "summary": "A real problem described at length. " * 20},
+    {"id": "F1", "summary": "Missing proof", "evidence": ["verification.md"]},
+    {"id": "F1", "summary": "Missing proof", "evidence": ["../outside.json", "/etc/hosts"]},
+    {"id": "F1", "summary": "Missing proof", "evidence": "evidence/proof.json"},
+])
+def test_finding_form_never_refuses_the_review(tmp_path, finding):
+    task = setup_task(tmp_path)
+    begin_review(task)
+    put(task, "verification.md", "# Verification\n")
+    publication(task, [finding])
+    entry = task_runner.record_standard_review_round(task, "codex")
+    assert entry is not None and entry["decision"] == "rework"
+    assert entry["findings"] == [finding]  # full text reaches the author
+    assert review.infrastructure_obligations(task) == []
+    assert entry["finding_evidence"] == {finding["id"]: {}}  # unusable binding ignored
+    assert review.standard_review_action(task)["action"] == "rework"
+
+
+def test_symlinked_evidence_is_dropped_not_refused(tmp_path):
+    task = setup_task(tmp_path)
+    begin_review(task)
+    (task / "evidence").mkdir()
+    (task / "evidence/proof.json").symlink_to(task / "task.md")
+    put(task, "evidence/real.json", "{}")
+    publication(task, [{"id": "F1", "summary": "Missing proof",
+                        "evidence": ["evidence/proof.json", "evidence/real.json"]}])
+    entry = task_runner.record_standard_review_round(task, "codex")
+    assert list(entry["finding_evidence"]["F1"]) == ["evidence/real.json"]
+    assert review.infrastructure_obligations(task) == []
+
+
+def test_missing_verdict_still_files_an_infrastructure_defect(tmp_path):
+    task = setup_task(tmp_path)
+    begin_review(task)
+    publication(task)
+    put(task, "findings.md", "# Findings\nno verdict line\n")
+    assert task_runner.record_standard_review_round(task, "codex") is None
+    assert len(review.infrastructure_obligations(task)) == 1
+    assert review.standard_review_action(task)["action"] == "stop_review_infrastructure"
+
+
 def test_wait_survives_reviewer_status_and_process_restart(tmp_path):
     task = setup_task(tmp_path, waiting=True)
     begin_review(task)

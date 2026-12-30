@@ -1702,9 +1702,11 @@ def standard_review_decision(task_dir: Path, verdict: str | None) -> dict:
     for finding in findings:
         if not isinstance(finding, dict):
             raise ValueError("standard review finding must be an object")
-        for field, limit in (("id", 32), ("summary", 240)):
+        # Length is form, not substance: a long id or summary still names a
+        # real problem the author must see, so it is never a refusal.
+        for field in ("id", "summary"):
             text = finding.get(field)
-            if not isinstance(text, str) or not text.strip() or len(text) > limit:
+            if not isinstance(text, str) or not text.strip():
                 raise ValueError(f"standard review finding has an invalid {field}")
     if len({item["id"].strip() for item in findings}) != len(findings):
         raise ValueError("standard review finding ids must be unique")
