@@ -17,7 +17,11 @@ coordinators and reviewers, the dev-pipeline owner and the bounded completion
 reviewer. Check the original request, baseline and user impact before choosing
 a repair. For example, a forced timing change can reveal a real regression
 without establishing how often it happens. Recheck the everyday workflow
-alongside the reported case. A rare duplicate charge still warrants repair.
+alongside the reported case. A rare duplicate charge to a person still warrants
+repair; a repeated model call inside the task's budget is a cost, not such a
+failure. Nobody is asked to prove the absence of an event that leaves no
+observable sign: the facts at hand are checked, and a concrete discrepancy stops
+the work. The delay spent on proof is weighed as a cost too.
 If the premise is wrong, provide evidence through the existing review path.
 The author cannot waive independent approval. Earlier bound questions remain
 valid only under the existing subject and evidence checks.
