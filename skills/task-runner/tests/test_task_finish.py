@@ -217,6 +217,132 @@ class TemporaryInventoryTests(Workspace):
         self.assertIn("`owner`", report["problems"][0])
 
 
+class RemoteTemporaryInventoryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.run = subprocess.run
+        self.table = {"hosts": {"Worker": {"inventory_command": ["configured-probe"]}}}
+
+    def run_probe(self, command, **kwargs):
+        return self.run([sys.executable, "-"], **kwargs)
+
+    def test_batch_keeps_row_identity_case_aliases_and_dangling_links(self):
+        with tempfile.TemporaryDirectory() as root:
+            missing = Path(root) / "missing ' $ ; \n name"
+            link = Path(root) / "link"
+            link.symlink_to(missing)
+            items = [
+                {"host": "worker", "path": str(missing)},
+                {"host": "WORKER", "path": str(link),
+                 "keep": {"owner": "operator", "return_event": "release"}},
+                {"host": "Worker", "pid": str(os.getpid())},
+            ]
+            with unittest.mock.patch.object(subprocess, "run", side_effect=self.run_probe) as send:
+                problems, waits, inventory = task_finish._temporary({"temporary": items}, self.table)
+
+        send.assert_called_once()
+        self.assertEqual(send.call_args.args[0], ["configured-probe"])
+        self.assertEqual(len(problems), 1)
+        self.assertIn(f"pid {os.getpid()}", problems[0])
+        self.assertIn("operator, removed on: release", waits[0])
+        self.assertEqual([r["state"] for r in inventory], ["absent", "kept", "present"])
+        self.assertEqual({r["host"] for r in inventory}, {"Worker"})
+        self.assertEqual(len({r["request_id"] for r in inventory}), 1)
+
+    def test_unconfigured_hosts_still_use_direct_ssh(self):
+        items = [{"host": "direct", "path": "/dev/null"}]
+        table = {"hosts": {"direct": {"ssh": "configured-alias"}}}
+        with unittest.mock.patch.object(subprocess, "run", side_effect=self.run_probe) as send:
+            problems, _, inventory = task_finish._temporary({"temporary": items}, table)
+
+        self.assertIn("still there", problems[0])
+        self.assertEqual(inventory[0]["state"], "present")
+        self.assertEqual(send.call_args.args[0][-3:], ["--", "configured-alias", "python3 -"])
+
+    def test_invalid_inventory_cannot_dispatch_a_probe(self):
+        items = [
+            {"host": "-oProxyCommand", "path": "/tmp/path"},
+            {"host": "worker", "pid": "-1"},
+            {"host": "worker", "pid": True},
+            {"host": "worker", "pid": 2**31},
+            {"host": "worker", "path": "nul\0path"},
+            {"host": "worker", "path": "/tmp/path", "pid": 0},
+        ]
+        with unittest.mock.patch.object(subprocess, "run") as send:
+            problems, _, inventory = task_finish._temporary({"temporary": items}, self.table)
+
+        send.assert_not_called()
+        self.assertEqual(len(problems), len(items))
+        self.assertEqual({r["state"] for r in inventory}, {"unknown"})
+
+    def test_unusable_receipts_leave_the_entire_batch_unknown(self):
+        items = [{"host": "Worker", "path": "/dev/null"}] * 2
+        record = {"temporary": items}
+        first_receipt = None
+
+        def transport(command, **kwargs):
+            nonlocal first_receipt
+            response = self.run_probe(command, **kwargs)
+            data = json.loads(response.stdout)
+            if variant == "baseline":
+                first_receipt = response.stdout
+            elif variant == "replay":
+                response.stdout = first_receipt
+            elif variant == "other host":
+                data[1] = "other"
+            elif variant == "partial":
+                data[2].pop()
+            elif variant == "duplicate":
+                data[2][1] = data[2][0]
+            elif variant == "timeout":
+                raise subprocess.TimeoutExpired(command, kwargs["timeout"], output=response.stdout)
+            elif variant == "disconnect":
+                response.returncode = 255
+            if variant in ("other host", "partial", "duplicate"):
+                response.stdout = json.dumps(data)
+            return response
+
+        variants = ("baseline", "replay", "other host", "partial", "duplicate", "timeout",
+                    "disconnect")
+        for variant in variants:
+            with self.subTest(variant=variant), unittest.mock.patch.object(
+                subprocess, "run", side_effect=transport
+            ):
+                problems, waits, inventory = task_finish._temporary(record, self.table)
+                self.assertEqual(len(problems), 2)
+                self.assertEqual(waits, [])
+                self.assertEqual({r["state"] for r in inventory},
+                                 {"present" if variant == "baseline" else "unknown"})
+
+    def test_permission_errors_in_a_valid_receipt_are_unknown(self):
+        items = [
+            {"host": "worker", "path": "/private/path",
+             "keep": {"owner": "operator", "return_event": "release"}},
+            {"host": "worker", "pid": 42},
+        ]
+
+        def denied(command, **kwargs):
+            setup = """
+import errno, os
+def denied_path(path):
+    raise PermissionError(errno.EACCES, 'access denied')
+def denied_pid(pid, signal):
+    assert pid == 42 and signal == 0
+    raise PermissionError(errno.EPERM, 'operation not permitted')
+os.lstat = denied_path
+os.kill = denied_pid
+"""
+            kwargs["input"] = setup + kwargs["input"]
+            return self.run_probe(command, **kwargs)
+
+        with unittest.mock.patch.object(subprocess, "run", side_effect=denied):
+            problems, waits, inventory = task_finish._temporary({"temporary": items}, self.table)
+
+        self.assertEqual(len(problems), 2)
+        self.assertEqual(waits, [])
+        self.assertEqual([(r["state"], r["reason"]) for r in inventory],
+                         [("unknown", "EACCES"), ("unknown", "EPERM")])
+
+
 class MissingInventoryTests(Workspace):
     """A task created after the inventory became mandatory has to carry one."""
 

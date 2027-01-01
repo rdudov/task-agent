@@ -1243,8 +1243,8 @@ are what the task carries on purpose and are never a reason to refuse.
    backup root of their machine, where the table declares roots.
 4. Cleaned up: the task has its `finish.json` and nothing in its `temporary`
    inventory still exists — a `path`, `tmux` session, systemd `unit` or `pid`, on
-   the named `host` (over ssh) or here. An item with `keep: {owner,
-   return_event}` is a wait. The task creator writes an empty `finish.json` with
+   the named `host` or here. A present item with `keep: {owner, return_event}`
+   is a wait. The task creator writes an empty `finish.json` with
    every new task, so an empty list means "nothing temporary" and a missing file
    means "no inventory". A missing file is refused for tasks numbered from the
    table's `finish_record_required_from_task` on (the first number allocated
@@ -1265,8 +1265,22 @@ are what the task carries on purpose and are never a reason to refuse.
 }
 ```
 
-A machine that does not answer leaves its question open, which is a problem,
-not a pass. Cancelling a task is not a close and is not checked.
+The finish check probes paths without following the final symlink and checks
+positive PIDs with signal zero. Permission errors and other unknown results
+refuse closure even for a kept item. Each remote host receives one batch of
+path and PID checks per finish invocation. Configured host names are matched
+case-insensitively when an exact name is absent.
+
+Direct SSH runs `python3 -` on the target. An optional host
+`inventory_command` in the trusted product table supplies a local argv
+vector for another route. It receives the UTF-8 Python probe on stdin,
+runs it on the target and forwards its stdout and exit status. The engine
+requires a complete response for the current host, request and rows within
+20 seconds. A timeout, nonzero exit, malformed or mismatched response leaves
+the batch unknown. Each invocation starts a fresh request and uses no previous
+responses. Session, unit and release checks use their existing routes.
+
+Cancelling a task does not run the finish check.
 
 ### Repeated Workspace Cleanup
 

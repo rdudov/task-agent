@@ -47,14 +47,16 @@ import re
 import shlex
 import socket
 import subprocess
+import uuid
 from pathlib import Path
 from typing import Any
 
 try:
-    from . import deliverables, git_publication
+    from . import deliverables, git_publication, temporary_probe
 except ImportError:  # Standalone source-module execution in repository tests.
     import deliverables  # type: ignore[no-redef]
     import git_publication  # type: ignore[no-redef]
+    import temporary_probe  # type: ignore[no-redef]
 
 
 FINISH_RECORD_NAME = "finish.json"
@@ -80,25 +82,30 @@ class _Host:
             ),
             None,
         )
+        # Prefer exact names, and otherwise resolve case variants in the table.
+        if name is not None and name not in hosts:
+            name = next((key for key in hosts if key.casefold() == name.casefold()), name)
         # No name means the machine this check runs on.
         self.name = name or this_machine or "local"
         self.local = self.name in {this_machine, "local", "localhost", socket.gethostname()}
         config = hosts.get(self.name, {})
         self.config = config if isinstance(config, dict) else {}
 
+    def ssh(self, argv: list[str]) -> list[str]:
+        return [
+            "ssh",
+            "-T",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            f"ConnectTimeout={REMOTE_TIMEOUT_SECONDS // 2}",
+            "--",
+            str(self.config.get("ssh") or self.name),
+            shlex.join(argv),
+        ]
+
     def run(self, argv: list[str]) -> subprocess.CompletedProcess[str]:
-        command = argv
-        if not self.local:
-            command = [
-                "ssh",
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                f"ConnectTimeout={REMOTE_TIMEOUT_SECONDS // 2}",
-                str(self.config.get("ssh") or self.name),
-                "--",
-                shlex.join(argv),
-            ]
+        command = argv if self.local else self.ssh(argv)
         try:
             return subprocess.run(
                 command,
@@ -195,54 +202,152 @@ def _remainder(record: dict[str, Any]) -> tuple[list[str], list[str], set[str]]:
     return problems, waits, excused
 
 
-def _temporary(record: dict[str, Any], table: dict[str, Any]) -> tuple[list[str], list[str]]:
-    """Every inventoried temporary thing that is still there."""
+def _remote_receipt(
+    host: _Host, request_id: str, rows: list[tuple[int, str, str | int]],
+) -> list:
+    if "inventory_command" in host.config:
+        command = host.config["inventory_command"]
+        if not isinstance(command, list) or not command or not all(
+            isinstance(arg, str) and arg and "\0" not in arg for arg in command
+        ):
+            raise ValueError("invalid inventory_command in the product table")
+    else:
+        command = host.ssh(["python3", "-"])
+    try:
+        source = Path(temporary_probe.__file__).read_text(encoding="utf-8")
+        source += f"\nreply(*{ascii((request_id, host.name, rows))})\n"
+        result = subprocess.run(
+            command, input=source, capture_output=True, encoding="utf-8",
+            timeout=REMOTE_TIMEOUT_SECONDS, check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("inventory probe timed out") from exc
+    except (OSError, UnicodeError) as exc:
+        raise ValueError(f"inventory probe failed: {exc}") from exc
+    if result.returncode:
+        diagnostic = " ".join(result.stderr.split())[:240]
+        raise ValueError(
+            f"inventory probe exited {result.returncode}" + (f": {diagnostic}" if diagnostic else "")
+        )
+    try:
+        receipt = json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        raise ValueError("missing or unreadable inventory receipt") from exc
+    if not isinstance(receipt, list) or len(receipt) != 3 or receipt[:2] != [request_id, host.name]:
+        raise ValueError("inventory receipt does not match this host and request")
+    results = receipt[2]
+    if not isinstance(results, list) or len(results) != len(rows):
+        raise ValueError("incomplete or oversized inventory receipt")
+    for result_row, (index, _, _) in zip(results, rows):
+        if not isinstance(result_row, list) or len(result_row) != 3:
+            raise ValueError("malformed inventory receipt row")
+        received_index, state, reason = result_row
+        if type(received_index) is not int or received_index != index:
+            raise ValueError("unexpected, repeated or out-of-order inventory receipt row")
+        if state == "unknown" and isinstance(reason, str) and reason:
+            continue
+        if state not in ("present", "absent") or reason is not None:
+            raise ValueError("invalid state in inventory receipt")
+    return results
+
+
+def _pid(value: Any) -> int:
+    if isinstance(value, str) and re.fullmatch(r"[0-9]+", value):
+        digits = value.lstrip("0")
+        value = int(digits) if 0 < len(digits) <= 10 else 0
+    if type(value) is not int or not 0 < value <= 2**31 - 1:
+        raise ValueError("expected a positive PID")
+    return value
+
+
+def _session_or_unit(host: _Host, kind: str, value: str) -> tuple[str, str | None]:
+    if kind == "tmux":
+        result = host.run(["tmux", "has-session", "-t", f"={value}"])
+        present = result.returncode == 0
+    else:
+        result = host.run(["systemctl", "show", "-p", "LoadState", "--value", "--", value])
+        present = result.returncode == 0 and result.stdout.strip() != "not-found"
+    if host.unreachable(result):
+        return "unknown", "the machine did not answer"
+    return ("present" if present else "absent"), None
+
+
+def _temporary(
+    record: dict[str, Any], table: dict[str, Any],
+) -> tuple[list[str], list[str], list[dict[str, Any]]]:
+    """Collect fresh observations and apply keep and closure rules to each row."""
     problems: list[str] = []
     waits: list[str] = []
     items = record.get("temporary", [])
     if not isinstance(items, list):
-        return [f"{FINISH_RECORD_NAME} `temporary` is not a list"], []
-    for item in items:
-        kinds = [kind for kind in TEMPORARY_KINDS if isinstance(item, dict) and item.get(kind)]
-        if len(kinds) != 1:
-            problems.append(
-                f"{FINISH_RECORD_NAME} has a temporary item that names none or several "
-                f"of {', '.join(TEMPORARY_KINDS)}: "
-                + json.dumps(item, ensure_ascii=False)[:200]
-            )
+        return [f"{FINISH_RECORD_NAME} `temporary` is not a list"], [], []
+    inventory: list[dict[str, Any]] = []
+    batches: dict[str, tuple[_Host, list[tuple[int, str, str | int]]]] = {}
+    for index, item in enumerate(items):
+        entry: dict[str, Any] = {"index": index}
+        inventory.append(entry)
+        kinds = [kind for kind in TEMPORARY_KINDS if isinstance(item, dict) and kind in item]
+        try:
+            if len(kinds) != 1:
+                raise ValueError(f"expected exactly one of {', '.join(TEMPORARY_KINDS)}")
+            kind = kinds[0]
+            entry["kind"] = kind
+            name = item.get("host")
+            if name is not None and (
+                not isinstance(name, str) or not name or name.startswith("-") or "\0" in name
+            ):
+                raise ValueError("invalid host name")
+            host = _Host(name, table)
+            value = item[kind]
+            if kind == "pid":
+                value = _pid(value)
+            elif not isinstance(value, str) or not value or "\0" in value:
+                raise ValueError(f"invalid {kind} name")
+        except ValueError as exc:
+            entry.update(state="unknown", reason=str(exc))
             continue
-        kind = kinds[0]
-        value = str(item[kind])
-        host = _Host(item.get("host"), table)
-        if kind == "path":
-            result = host.run(["sh", "-c", 'test -e "$1" || test -L "$1"', "sh", value])
-        elif kind == "tmux":
-            result = host.run(["tmux", "has-session", "-t", f"={value}"])
-        elif kind == "unit":
-            result = host.run(["systemctl", "show", "-p", "LoadState", "--value", value])
-            if result.returncode == 0:
-                result = subprocess.CompletedProcess(
-                    result.args, 1 if result.stdout.strip() == "not-found" else 0, "", ""
-                )
+        entry["host"] = host.name
+        if kind in ("path", "pid") and not host.local:
+            _, rows = batches.setdefault(host.name, (host, []))
+            rows.append((index, kind, value))
         else:
-            result = host.run(["kill", "-0", value])
-        where = f"{kind} {value} on {host.name}"
-        if host.unreachable(result):
-            problems.append(f"{where}: the machine did not answer, so whether it is gone is unknown")
+            state, reason = (
+                temporary_probe.probe(kind, value) if kind in ("path", "pid")
+                else _session_or_unit(host, kind, value)
+            )
+            entry.update(state=state, reason=reason)
+
+    for host, rows in batches.values():
+        request_id = uuid.uuid4().hex
+        try:
+            results = _remote_receipt(host, request_id, rows)
+        except ValueError as exc:
+            results = [(index, "unknown", str(exc)) for index, _, _ in rows]
+        for index, state, reason in results:
+            inventory[index].update(state=state, reason=reason, request_id=request_id)
+
+    for entry, item in zip(inventory, items):
+        if entry["state"] == "absent":
             continue
-        if result.returncode != 0:
+        where = f"{FINISH_RECORD_NAME} temporary row {entry['index'] + 1}"
+        if "host" in entry and "kind" in entry:
+            kind = entry["kind"]
+            where += f" ({kind} {item[kind]} on {entry['host']})"
+        if entry["state"] == "unknown":
+            problems.append(f"{where}: whether it is gone is unknown ({entry['reason']})")
             continue
         keep = item.get("keep")
         if isinstance(keep, dict) and all(
             isinstance(keep.get(field), str) and keep[field].strip()
             for field in ("owner", "return_event")
         ):
+            entry["state"] = "kept"
             waits.append(
                 f"{where} is kept — {keep['owner']}, removed on: {keep['return_event']}"
             )
         else:
-            problems.append(f"{where} is still there; remove it and keep its line in {FINISH_RECORD_NAME}")
-    return problems, waits
+            problems.append(f"{where} is still there; reconcile this item before closing")
+    return problems, waits, inventory
 
 
 def _under(path: str, roots: list[Any]) -> bool:
@@ -428,7 +533,7 @@ def finish_report(task_dir: Path, runner_meta: dict[str, Any] | None = None) -> 
         problems.append(backup)
 
     # 4. cleaned up
-    temporary_problems, temporary_waits = _temporary(record, table)
+    temporary_problems, temporary_waits, inventory = _temporary(record, table)
     problems.extend(temporary_problems)
     waits.extend(temporary_waits)
 
@@ -440,6 +545,7 @@ def finish_report(task_dir: Path, runner_meta: dict[str, Any] | None = None) -> 
         "finished": not problems,
         "problems": problems,
         "waits": waits,
+        "inventory": inventory,
         "products_file": str(table_file) if table else None,
     }
 

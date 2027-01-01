@@ -789,6 +789,13 @@ An entry may add `"branch"` to hold back that branch only; the rest of the repos
 
 Publication is one of five questions of the finish check, which runs at every close — in the completion decision and in `tasks_index.py set-status ... completed` alike: delivered (registered deliverables only; whether the person had to receive something is judged from the task's conditions, not by a receipt), released (published, installed where the workspace's `products.json` says, services restarted after the commit), preserved (under a backup root), cleaned up (the `finish.json` inventory exists and its items are gone) and the remainder written down. Refusals list what is not done; deliberate waits are listed apart. `skills/task-runner/SKILL.md` ("The Finish Check") owns the details. Closed tasks whose clones were kept as unpublished are cleaned again automatically after their work is pushed.
 
+`task_engine.py finish TASK` includes an `inventory` array with the
+zero-based row index in `finish.json`, the resolved host, the check outcome,
+and the reason for an unknown result. Remote path and PID observations
+carry the current request ID. This is a report on the current invocation.
+For installation route configuration and receipt requirements, see
+[The Finish Check](../skills/task-runner/SKILL.md#the-finish-check).
+
 Before creating a branch from a remote-tracked base, fetch the remote and fast-forward the base branch. Before pushing, fetch again, rebase or merge onto the latest target branch according to the repository policy, run relevant tests, run the pre-push leak check, and review the outgoing diff. Use force push only when the task explicitly requires rewriting a branch and prefer `--force-with-lease`.
 
 When the wrong change exists only in local, unpushed git history, prefer removing it from history instead of adding a compensating revert commit. Use `git reset` or another explicit history-rewrite operation after checking that no user-owned or dependent commits would be lost. Record the previous HEAD, target HEAD, and working-tree status in the task trace. Use a revert commit for pushed/shared history, ambiguous ownership, or when the user explicitly asks for audit-preserving history.

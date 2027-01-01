@@ -231,7 +231,9 @@ Both standard and dev-pipeline runs use the same durable completion decision,
 and its finish check also guards every `set-status ... completed`: a task closes
 only when its registered deliverables are in place, it is published and
 installed, preserved, its inventoried temporary things are gone and what is left
-is written down.
+is written down. A remote path or PID needs a fresh matching observation
+from its host. The engine's finish check owns that decision for every entry
+point, using the installation's inventory route when one is configured.
 Exit code zero is refused unless task frontmatter is `completed`, the plan has no
 unfinished markers, required evidence has a latest passing result, and required
 review gates are established. A standard author run whose review is still
